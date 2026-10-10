@@ -1,0 +1,119 @@
+import { useSyncExternalStore } from 'react'
+import { newYear } from './calc'
+import type { AppData, YearData } from './types'
+
+export const KEY = 'nalogi-data-v1'
+
+function emptyData(): AppData {
+  const year = new Date().getFullYear()
+  return { app: 'nalogi', version: 1, years: { [year]: newYear(year) }, accounts: [], rates: null }
+}
+
+/** Fills in anything missing so older or hand-made files still load. */
+export function normalize(raw: any): AppData {
+  if (!raw || raw.app !== 'nalogi' || typeof raw.years !== 'object') {
+    throw new Error('Это не файл приложения «Налоги»')
+  }
+  const years: Record<string, YearData> = {}
+  for (const [key, y] of Object.entries<any>(raw.years)) {
+    const base = newYear(Number(key))
+    const flags = (xs: any) => [0, 1, 2, 3].map((i) => Boolean(xs?.[i]))
+    years[key] = {
+      year: Number(key),
+      enRate: Number(y.enRate ?? base.enRate),
+      milRate: Number(y.milRate ?? base.milRate),
+      esv: [0, 1, 2, 3].map((i) => Number(y.esv?.[i] ?? 0)),
+      months: base.months.map((m, i) => {
+        const src = y.months?.[i]
+        if (!src) return m
+        return {
+          entries: (src.entries ?? []).map((e: any, k: number) => ({
+            id: String(e.id ?? `${key}-${i}-${k}`),
+            amount: Number(e.amount) || 0,
+            ...(e.note ? { note: String(e.note) } : {}),
+          })),
+          usd: src.usd == null ? null : Number(src.usd),
+        }
+      }),
+      paid: { en: flags(y.paid?.en), esv: flags(y.paid?.esv), mil: flags(y.paid?.mil) },
+      monthEnd: base.monthEnd.map((_, i) => (y.monthEnd?.[i] == null ? null : Number(y.monthEnd[i]))),
+    }
+  }
+  if (!Object.keys(years).length) Object.assign(years, emptyData().years)
+  return {
+    app: 'nalogi',
+    version: 1,
+    lastBackupAt: raw.lastBackupAt,
+    years,
+    accounts: (raw.accounts ?? []).map((a: any, i: number) => ({
+      id: String(a.id ?? `a${i}`),
+      name: String(a.name ?? 'Счёт'),
+      currency: ['UAH', 'USD', 'EUR', 'PLN'].includes(a.currency) ? a.currency : 'UAH',
+      balance: Number(a.balance) || 0,
+    })),
+    rates: raw.rates?.usd && raw.rates?.eur && raw.rates?.pln ? raw.rates : null,
+  }
+}
+
+function load(): AppData {
+  try {
+    const s = localStorage.getItem(KEY)
+    if (s) return normalize(JSON.parse(s))
+  } catch {
+    /* fall through to empty data */
+  }
+  return emptyData()
+}
+
+let state: AppData = load()
+let saveError = false
+const listeners = new Set<() => void>()
+
+function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(state))
+    saveError = false
+  } catch {
+    saveError = true
+  }
+}
+
+export function getData() {
+  return state
+}
+
+/** Mutate a copy of the data and save it. */
+export function update(fn: (draft: AppData) => void) {
+  const draft = structuredClone(state)
+  fn(draft)
+  state = draft
+  persist()
+  listeners.forEach((l) => l())
+}
+
+export function replaceData(next: AppData) {
+  state = next
+  persist()
+  listeners.forEach((l) => l())
+}
+
+export function useData(): AppData {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    () => state,
+  )
+}
+
+export const hadSaveError = () => saveError
+
+/** Ask the browser not to evict our storage (honoured for home-screen apps). */
+export function requestPersistence() {
+  navigator.storage?.persist?.().catch(() => {})
+}
+
+export function isEmpty(d: AppData) {
+  return !d.accounts.length && Object.values(d.years).every((y) => y.months.every((m) => !m.entries.length))
+}

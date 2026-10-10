@@ -1,0 +1,80 @@
+import { useState } from 'react'
+import { accountUAH, accountsTotal, uid } from '../calc'
+import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
+import { update, useData } from '../store'
+import type { Account, Currency } from '../types'
+import { AmountField, Card, ConfirmButton, IconButton, Icons, Page, Segmented, Sheet } from './common'
+import { useRates } from './useRates'
+
+const CURRENCIES: Currency[] = ['UAH', 'USD', 'EUR', 'PLN']
+
+function AccountEditor({ account, onClose }: { account: Account | null; onClose: () => void }) {
+  const [name, setName] = useState(account?.name ?? '')
+  const [currency, setCurrency] = useState<Currency>(account?.currency ?? 'UAH')
+  const [balance, setBalance] = useState(toInput(account?.balance ?? null))
+  const value = balance.trim() ? parseAmount(balance) : 0
+  const invalid = Number.isNaN(value) || !name.trim()
+
+  const save = () => {
+    update((d) => {
+      const next = { id: account?.id ?? uid(), name: name.trim(), currency, balance: value }
+      const i = d.accounts.findIndex((a) => a.id === next.id)
+      if (i >= 0) d.accounts[i] = next
+      else d.accounts.push(next)
+    })
+    onClose()
+  }
+  const remove = () => {
+    update((d) => {
+      d.accounts = d.accounts.filter((a) => a.id !== account!.id)
+    })
+    onClose()
+  }
+
+  return (
+    <Sheet title={account ? account.name : 'Новый счёт'} onClose={onClose} onSave={save} saveLabel="Сохранить" saveDisabled={invalid}>
+      <label className="field">
+        Название
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, Моно Black" autoFocus={!account} />
+      </label>
+      <p className="label">Валюта</p>
+      <Segmented options={CURRENCIES.map((c) => ({ value: c, label: `${SYMBOL[c]} ${c}` }))} value={currency} onChange={setCurrency} />
+      <p className="label">Сумма {account ? '' : '(долг — с минусом, кнопка ±)'}</p>
+      <AmountField value={balance} onChange={setBalance} allowNegative invalid={Number.isNaN(value)} autoFocus={!!account} suffix={SYMBOL[currency]} />
+      {account && <ConfirmButton label="Удалить счёт" confirmLabel="Точно удалить? Нажми ещё раз" onConfirm={remove} />}
+    </Sheet>
+  )
+}
+
+export function Accounts() {
+  const data = useData()
+  const { refresh, loading } = useRates()
+  const [editing, setEditing] = useState<Account | 'new' | null>(null)
+  const total = accountsTotal(data.accounts, data.rates)
+
+  return (
+    <Page title="Счета" action={<IconButton label="Добавить счёт" onClick={() => setEditing('new')}>{Icons.plus}</IconButton>}>
+      <Card aside={<IconButton label="Обновить курс" onClick={refresh}><span className={loading ? 'spin' : ''}>{Icons.refresh}</span></IconButton>} title="Итого">
+        <div className="hero">{whole(total.uah)} ₴</div>
+        <div className="muted">≈ ${money(total.usd)} · ≈ €{money(total.eur)}</div>
+        {!data.rates && <p className="muted small">Нет курса — валютные счета пока не учитываются.</p>}
+      </Card>
+      <Card>
+        {data.accounts.length === 0 && <p className="muted small">Счетов пока нет. Нажми +, чтобы добавить.</p>}
+        {data.accounts.map((a) => (
+          <button type="button" key={a.id} className="row tappable" onClick={() => setEditing(a)}>
+            <span className="cur-badge">{SYMBOL[a.currency]}</span>
+            <div className="row-main"><div className="row-title">{a.name}</div></div>
+            <div className={`row-value ${a.balance < 0 ? 'neg' : ''}`}>
+              {withCur(a.balance, a.currency)}
+              {a.currency !== 'UAH' && a.balance !== 0 && <div className="row-sub">≈ {whole(accountUAH(a, data.rates))} ₴</div>}
+            </div>
+            {Icons.chevron}
+          </button>
+        ))}
+      </Card>
+      <p className="muted small center">Валюта пересчитывается по курсу покупки Монобанка, итог в $ и € — по курсу продажи.</p>
+      {editing && <AccountEditor account={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </Page>
+  )
+}
