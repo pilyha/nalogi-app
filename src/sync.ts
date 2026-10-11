@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import { getData, isEmpty, normalize, replaceData, setVersionFloor, subscribe } from './store'
+import { sortedYears } from './calc'
+import { getData, isEmpty, normalize, replaceData, setVersionFloor, stampVersion, subscribe } from './store'
 import type { AppData } from './types'
 
 /*
@@ -200,6 +201,17 @@ async function upload(cfg: SyncConfig, data: AppData, sha: string | undefined, s
 
 /* ---------- the sync itself ---------- */
 
+/** What a person sees in the data: ids, rates and timestamps don't count. */
+function fingerprint(d: AppData) {
+  return JSON.stringify({
+    years: sortedYears(d).map((y) => ({
+      ...y,
+      months: y.months.map((m) => ({ usd: m.usd, entries: m.entries.map((e) => [e.amount, e.note ?? '']) })),
+    })),
+    accounts: d.accounts.map((a) => [a.name, a.currency, a.balance]),
+  })
+}
+
 /** Take the other device's data, but keep exchange rates if ours are fresher. */
 function adopt(remote: AppData) {
   const local = getData()
@@ -236,9 +248,10 @@ async function syncOnce(retries = 2): Promise<void> {
   setState({ kind: 'syncing' })
   try {
     const meta = getMeta()
-    const local = getData()
-    const localAt = local.updatedAt ?? 0
     const remote = await fetchRemote(cfg)
+    // data saved before versions existed gets one now, so it is never confused with "version 0"
+    const local = isEmpty(getData()) ? getData() : stampVersion()
+    const localAt = local.updatedAt ?? 0
     const done = (base: number) => {
       const at = Date.now()
       setMeta({ base, at })
@@ -255,8 +268,25 @@ async function syncOnce(retries = 2): Promise<void> {
 
     const remoteAt = remote.env.updatedAt
     const remoteData = await decrypt(remote.env, cfg.password)
-    const localChanged = meta.base == null ? !isEmpty(local) && localAt !== remoteAt : localAt > meta.base
-    const remoteChanged = meta.base == null ? remoteAt !== localAt : remoteAt > meta.base
+
+    // a device with no data of its own always takes what the others have
+    if (isEmpty(local)) {
+      if (!isEmpty(remoteData)) {
+        setMeta({ base: remoteAt })
+        adopt(remoteData)
+      }
+      return done(remoteAt)
+    }
+
+    let localChanged: boolean
+    let remoteChanged: boolean
+    if (meta.base == null) {
+      // first sync on this device: versions made apart can't be compared, the content can
+      localChanged = remoteChanged = fingerprint(local) !== fingerprint(remoteData)
+    } else {
+      localChanged = localAt > meta.base
+      remoteChanged = remoteAt > meta.base
+    }
 
     if (localChanged && remoteChanged) {
       return setState({ kind: 'conflict', localAt, remoteAt, remote: remoteData, sha: remote.sha })
@@ -330,7 +360,7 @@ export function disconnect() {
 /* ---------- when to sync ---------- */
 
 let started = false
-/** Sync on start, shortly after every edit, when the app comes back to the screen, and when the network returns. */
+/** Sync on start, shortly after every edit, when the app comes back to the screen, once a minute while it's open, and when the network returns. */
 export function startAutoSync() {
   if (started) return
   started = true
@@ -344,12 +374,16 @@ export function startAutoSync() {
     clearTimeout(timer)
     timer = setTimeout(() => syncNow(), 2000)
   })
-  let lastVisible = 0
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || Date.now() - lastVisible < 30_000) return
-    lastVisible = Date.now()
+  // a window that simply stays open on a computer must still pick up the phone's changes
+  let lastAuto = Date.now()
+  const auto = () => {
+    if (document.visibilityState !== 'visible' || Date.now() - lastAuto < 20_000) return
+    lastAuto = Date.now()
     syncNow()
-  })
+  }
+  document.addEventListener('visibilitychange', auto)
+  window.addEventListener('focus', auto)
+  setInterval(auto, 60_000)
   window.addEventListener('online', () => syncNow())
   syncNow()
 }

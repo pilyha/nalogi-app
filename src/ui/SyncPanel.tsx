@@ -5,6 +5,9 @@ import { ConfirmButton } from './common'
 
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
 
+// data saved before versions existed carries version 0
+const when = (t: number) => (t > 1e12 ? dateTime(t) : 'раньше')
+
 export function syncLine(s: SyncState): string {
   switch (s.kind) {
     case 'off': return 'Синхронизация выключена'
@@ -29,8 +32,8 @@ export function ConflictBanner() {
   return (
     <div className="banner warn">
       <p>
-        <strong>Данные изменились и здесь, и на другом устройстве.</strong> Здесь последняя правка {dateTime(s.localAt)}, на
-        другом — {dateTime(s.remoteAt)}. Какие оставить? Вторые пропадут (их можно заранее выгрузить в Excel).
+        <strong>Данные изменились и здесь, и на другом устройстве.</strong> Здесь последняя правка {when(s.localAt)}, на
+        другом — {when(s.remoteAt)}. Какие оставить? Вторые пропадут (их можно заранее выгрузить в Excel).
       </p>
       <div className="btn-row">
         <button type="button" className="btn" disabled={busy} onClick={() => choose('local')}>С этого устройства</button>

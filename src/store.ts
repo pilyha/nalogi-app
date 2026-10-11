@@ -96,6 +96,15 @@ export function nextVersion() {
   return Math.max(Date.now(), (state.updatedAt ?? 0) + 1, versionFloor() + 1)
 }
 
+/** Gives data saved before versions existed a version (without counting it as an edit). */
+export function stampVersion(): AppData {
+  if (state.updatedAt) return state
+  state = { ...state, updatedAt: nextVersion() }
+  persist()
+  listeners.forEach((l) => l())
+  return state
+}
+
 /** Mutate a copy of the data and save it.  `touch: false` for changes the user didn't make (rates, backups). */
 export function update(fn: (draft: AppData) => void, { touch = true } = {}) {
   const draft = structuredClone(state)
