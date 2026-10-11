@@ -47,7 +47,7 @@ function MonthEditor({ year, month, onClose }: { year: number; month: number; on
       <p className="label">Поступления, ₴</p>
       {entries.map((e, i) => (
         <div className="entry" key={e.id}>
-          <AmountField value={e.amount} onChange={(s) => setEntry(i, { amount: s })} invalid={parsed[i] != null && Number.isNaN(parsed[i]!)} autoFocus={i === entries.length - 1 && !e.amount} suffix="₴" />
+          <AmountField value={e.amount} onChange={(s) => setEntry(i, { amount: s })} invalid={parsed[i] != null && Number.isNaN(parsed[i]!)} suffix="₴" />
           <input className="note" placeholder="Комментарий" value={e.note} onChange={(ev) => setEntry(i, { note: ev.target.value })} />
           <IconButton label="Удалить поступление" onClick={() => setEntries((xs) => xs.filter((_, k) => k !== i))}>{Icons.trash}</IconButton>
         </div>

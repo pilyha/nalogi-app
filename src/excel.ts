@@ -1,17 +1,16 @@
 import { MONTHS, TAX_KINDS, TAX_SHORT, monthEndRows, monthIncome, quarterCalc, rateToUAH, sortedYears, unpaidTaxes, yearCalc } from './calc'
-import { normalize } from './store'
 import type { AppData, YearData } from './types'
 
 // ExcelJS is ~1 MB, so it is loaded only when a file is exported or imported.
-async function loadExcelJS() {
+export async function loadExcelJS() {
   const mod: any = await import('exceljs')
   return mod.default ?? mod
 }
 
 const MONEY = '#,##0.00'
 const INT = '#,##0'
-const BACKUP_SHEET = '_backup'
-const BACKUP_MARK = 'nalogi-backup-v1'
+export const BACKUP_SHEET = '_backup'
+export const BACKUP_MARK = 'nalogi-backup-v1'
 const CHUNK = 30000 // an Excel cell holds at most 32 767 characters
 
 const pct = (r: number) => `${Math.round(r * 10000) / 100}%`
@@ -208,6 +207,7 @@ export async function buildWorkbook(data: AppData): Promise<ArrayBuffer> {
   const wb = new ExcelJS.Workbook()
   wb.creator = 'Налоги'
   wb.created = new Date()
+  wb.modified = new Date()
   wb.calcProperties = { fullCalcOnLoad: true }
 
   const years = sortedYears(data)
@@ -223,24 +223,6 @@ export async function buildWorkbook(data: AppData): Promise<ArrayBuffer> {
   const thisYear = years.findIndex((y) => y.year === new Date().getFullYear())
   wb.views = [{ activeTab: thisYear >= 0 ? thisYear + 1 : 0, x: 0, y: 0, width: 20000, height: 12000 }]
   return wb.xlsx.writeBuffer()
-}
-
-/** Reads the hidden data sheet of a workbook exported by the app. */
-export async function readWorkbook(buf: ArrayBuffer): Promise<AppData> {
-  const ExcelJS = await loadExcelJS()
-  const wb = new ExcelJS.Workbook()
-  await wb.xlsx.load(buf)
-  const ws = wb.getWorksheet(BACKUP_SHEET)
-  if (!ws || ws.getCell('A1').value !== BACKUP_MARK) {
-    throw new Error('В этом Excel нет данных приложения. Импортировать можно только файл, выгруженный из приложения.')
-  }
-  let json = ''
-  for (let r = 2; ; r++) {
-    const v = ws.getCell(`A${r}`).value
-    if (typeof v !== 'string') break
-    json += v
-  }
-  return normalize(JSON.parse(json))
 }
 
 export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'

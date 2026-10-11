@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { sortedYears } from '../calc'
-import { XLSX_MIME, buildWorkbook, readWorkbook } from '../excel'
+import { XLSX_MIME, buildWorkbook } from '../excel'
+import { readWorkbook } from '../excelImport'
 import { KEY, normalize, replaceData, update, useData, isEmpty, hadSaveError } from '../store'
 import type { AppData } from '../types'
 import { ConfirmButton, Sheet, toast } from './common'
@@ -44,8 +45,18 @@ function summary(d: AppData) {
   return `${ys.length ? `${ys[0].year}–${ys[ys.length - 1].year}` : 'нет лет'}, счетов: ${d.accounts.length}`
 }
 
+const dateTimeText = (ms: number) =>
+  new Date(ms).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+
+interface Incoming {
+  data: AppData
+  /** when the file was last saved — the imported data counts as changed at that moment */
+  fileTime: number
+}
+
 /** Replace everything with imported data, but keep exchange rates if ours are newer. */
-function applyImport(current: AppData, next: AppData) {
+function applyImport(current: AppData, { data, fileTime }: Incoming) {
+  let next: AppData = { ...data, updatedAt: fileTime }
   if (current.rates && (!next.rates || current.rates.fetchedAt > next.rates.fetchedAt)) next = { ...next, rates: current.rates }
   replaceData(next)
   refreshIfStale()
@@ -55,13 +66,16 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const data = useData()
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<File | null>(null)
-  const [incoming, setIncoming] = useState<AppData | null>(null)
+  const [incoming, setIncoming] = useState<Incoming | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const markBackup = () =>
-    update((d) => {
-      d.lastBackupAt = Date.now()
-    })
+    update(
+      (d) => {
+        d.lastBackupAt = Date.now()
+      },
+      { touch: false },
+    )
 
   const deliver = async (file: File) => {
     const res = await shareOrDownload(file)
@@ -100,14 +114,17 @@ export function Settings({ onClose }: { onClose: () => void }) {
     if (!file) return
     setBusy(true)
     try {
+      if (/\.xls$/i.test(file.name)) throw new Error('Старый формат .xls не поддерживается — в Excel: «Сохранить как» → «Книга Excel (.xlsx)»')
       const next = /\.json$/i.test(file.name) || file.type === 'application/json'
         ? normalize(JSON.parse(await file.text()))
-        : await readWorkbook(await file.arrayBuffer())
+        : await readWorkbook(await file.arrayBuffer(), data)
+      const saved = next.exportedAt ? Date.parse(next.exportedAt) : NaN
+      const item = { data: next, fileTime: Number.isFinite(saved) ? saved : file.lastModified || Date.now() }
       if (isEmpty(data)) {
-        applyImport(data, next)
+        applyImport(data, item)
         toast(`Импортировано: ${summary(next)}`)
         onClose()
-      } else setIncoming(next)
+      } else setIncoming(item)
     } catch (e: any) {
       toast(e?.message ?? 'Не удалось прочитать файл')
     } finally {
@@ -131,8 +148,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
           </button>
         )}
         <p className="muted small">
-          Книга: «Сводка», лист на каждый год, «Счета». Внутри спрятана полная копия данных — этот же файл можно потом
-          импортировать обратно. Правки, сделанные в самом Excel, при импорте не учитываются.
+          Книга: «Сводка», лист на каждый год, «Счета». Её можно править в Excel на компьютере — доходы, $, ЕСВ,
+          «Оплачено» (да / нет / частично: ЕСВ), остатки, суммы и список счетов — и импортировать обратно.
         </p>
         <button type="button" className="btn" onClick={exportJson}>Резервная копия (JSON)</button>
         <p className="muted small">Последняя копия: {last}. Сохраняй файл в «Файлы» → iCloud Drive.</p>
@@ -141,8 +158,12 @@ export function Settings({ onClose }: { onClose: () => void }) {
       <section className="group">
         <h4>Импорт</h4>
         <button type="button" className="btn" onClick={() => fileInput.current?.click()} disabled={busy}>
-          Импортировать файл (.xlsx из приложения или .json)
+          Импортировать Excel или JSON
         </button>
+        <p className="muted small">
+          Подходит книга из приложения (в том числе с правками в Excel) или старый «Налоги.xlsx». Данные в приложении
+          заменяются целиком — правь в одном месте за раз.
+        </p>
         <input
           ref={fileInput}
           type="file"
@@ -152,7 +173,13 @@ export function Settings({ onClose }: { onClose: () => void }) {
         />
         {incoming && (
           <div className="banner warn">
-            <p>Заменить все текущие данные ({summary(data)}) данными из файла ({summary(incoming)})?</p>
+            <p>Заменить все текущие данные ({summary(data)}) данными из файла ({summary(incoming.data)})?</p>
+            {data.updatedAt != null && data.updatedAt > incoming.fileTime && (
+              <p className="bad">
+                ⚠️ Здесь есть изменения новее этого файла: последняя правка {dateTimeText(data.updatedAt)}, файл сохранён{' '}
+                {dateTimeText(incoming.fileTime)}. Они пропадут.
+              </p>
+            )}
             <div className="btn-row">
               <button type="button" className="btn" onClick={() => setIncoming(null)}>Отмена</button>
               <button

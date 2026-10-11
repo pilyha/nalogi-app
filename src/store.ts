@@ -43,7 +43,9 @@ export function normalize(raw: any): AppData {
   return {
     app: 'nalogi',
     version: 1,
+    exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : undefined,
     lastBackupAt: raw.lastBackupAt,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
     years,
     accounts: (raw.accounts ?? []).map((a: any, i: number) => ({
       id: String(a.id ?? `a${i}`),
@@ -82,10 +84,11 @@ export function getData() {
   return state
 }
 
-/** Mutate a copy of the data and save it. */
-export function update(fn: (draft: AppData) => void) {
+/** Mutate a copy of the data and save it.  `touch: false` for changes the user didn't make (rates, backups). */
+export function update(fn: (draft: AppData) => void, { touch = true } = {}) {
   const draft = structuredClone(state)
   fn(draft)
+  if (touch) draft.updatedAt = Date.now()
   state = draft
   persist()
   listeners.forEach((l) => l())

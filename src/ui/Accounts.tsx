@@ -35,12 +35,12 @@ function AccountEditor({ account, onClose }: { account: Account | null; onClose:
     <Sheet title={account ? account.name : 'Новый счёт'} onClose={onClose} onSave={save} saveLabel="Сохранить" saveDisabled={invalid}>
       <label className="field">
         Название
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, Моно Black" autoFocus={!account} />
+        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Например, Моно Black" />
       </label>
       <p className="label">Валюта</p>
       <Segmented options={CURRENCIES.map((c) => ({ value: c, label: `${SYMBOL[c]} ${c}` }))} value={currency} onChange={setCurrency} />
       <p className="label">Сумма {account ? '' : '(долг — с минусом, кнопка ±)'}</p>
-      <AmountField value={balance} onChange={setBalance} allowNegative invalid={Number.isNaN(value)} autoFocus={!!account} suffix={SYMBOL[currency]} />
+      <AmountField value={balance} onChange={setBalance} allowNegative invalid={Number.isNaN(value)} suffix={SYMBOL[currency]} />
       {account && <ConfirmButton label="Удалить счёт" confirmLabel="Точно удалить? Нажми ещё раз" onConfirm={remove} />}
     </Sheet>
   )

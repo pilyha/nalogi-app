@@ -26,7 +26,7 @@ function BalanceEditor({ year, month, onClose }: { year: number; month: number; 
   return (
     <Sheet title={`Конец ${MONTHS_GEN[month]} ${year}`} onClose={onClose} onSave={save} saveLabel="Сохранить" saveDisabled={v != null && Number.isNaN(v)}>
       <p className="label">Сколько денег осталось на конец месяца, ₴</p>
-      <AmountField value={value} onChange={setValue} allowNegative autoFocus invalid={v != null && Number.isNaN(v)} suffix="₴" />
+      <AmountField value={value} onChange={setValue} allowNegative invalid={v != null && Number.isNaN(v)} suffix="₴" />
       {current != null && (
         <ConfirmButton
           label="Стереть запись"

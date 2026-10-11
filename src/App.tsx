@@ -31,7 +31,7 @@ export function App() {
     // a new calendar year appears on its own, with last year's rates
     const now = new Date().getFullYear()
     if (!getData().years[now] && sortedYears(getData()).some((y) => y.year < now)) {
-      update((d) => ensureYear(d, now))
+      update((d) => ensureYear(d, now), { touch: false })
     }
     refreshIfStale()
     const onVisible = () => document.visibilityState === 'visible' && refreshIfStale()

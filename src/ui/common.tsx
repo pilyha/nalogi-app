@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { newYear, sortedYears } from '../calc'
 import { update, useData } from '../store'
 
@@ -72,6 +72,7 @@ export function Sheet({
   saveDisabled?: boolean
   children: ReactNode
 }) {
+  const backdrop = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -79,8 +80,47 @@ export function Sheet({
       document.body.style.overflow = prev
     }
   }, [])
+
+  // iOS doesn't shrink the page when the keyboard opens, so a sheet pinned to the
+  // bottom would end up under the keyboard.  Follow the visible area instead and
+  // bring the field being typed into back in sight.
+  useEffect(() => {
+    const el = backdrop.current
+    const vv = window.visualViewport
+    if (!el) return
+    const reveal = () => {
+      const a = document.activeElement
+      if (a instanceof HTMLElement && el.contains(a) && a.matches('input, textarea')) {
+        a.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }
+    }
+    let lastHeight = vv?.height ?? 0
+    const fit = () => {
+      if (!vv) return
+      el.style.top = `${vv.offsetTop}px`
+      el.style.height = `${vv.height}px`
+      if (vv.height < lastHeight - 50) reveal() // the keyboard just slid in
+      lastHeight = vv.height
+    }
+    let timer: ReturnType<typeof setTimeout>
+    const onFocus = () => {
+      clearTimeout(timer)
+      timer = setTimeout(reveal, 350)
+    }
+    fit()
+    vv?.addEventListener('resize', fit)
+    vv?.addEventListener('scroll', fit)
+    el.addEventListener('focusin', onFocus)
+    return () => {
+      clearTimeout(timer)
+      vv?.removeEventListener('resize', fit)
+      vv?.removeEventListener('scroll', fit)
+      el.removeEventListener('focusin', onFocus)
+    }
+  }, [])
+
   return (
-    <div className="sheet-backdrop" onClick={onClose}>
+    <div className="sheet-backdrop" ref={backdrop} onClick={onClose}>
       <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <button type="button" className="link" onClick={onClose}>{onSave ? 'Отмена' : 'Закрыть'}</button>
@@ -113,14 +153,13 @@ export function ConfirmButton({ label, confirmLabel, onConfirm }: { label: strin
 /* ---------- inputs ---------- */
 
 export function AmountField({
-  value, onChange, placeholder = '0', allowNegative, invalid, autoFocus, suffix,
+  value, onChange, placeholder = '0', allowNegative, invalid, suffix,
 }: {
   value: string
   onChange: (s: string) => void
   placeholder?: string
   allowNegative?: boolean
   invalid?: boolean
-  autoFocus?: boolean
   suffix?: string
 }) {
   return (
@@ -142,7 +181,6 @@ export function AmountField({
         autoComplete="off"
         value={value}
         placeholder={placeholder}
-        autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
         onFocus={(e) => e.target.select()}
       />

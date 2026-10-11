@@ -51,6 +51,8 @@ export interface AppData {
   version: 1
   exportedAt?: string
   lastBackupAt?: number
+  /** ms of the last change made by the user (rate refreshes don't count) */
+  updatedAt?: number
   years: Record<string, YearData>
   accounts: Account[]
   rates: Rates | null

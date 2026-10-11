@@ -13,9 +13,12 @@ export async function refreshRates(silent = false) {
   emit()
   try {
     const rates = await fetchMonoRates()
-    update((d) => {
-      d.rates = rates
-    })
+    update(
+      (d) => {
+        d.rates = rates
+      },
+      { touch: false },
+    )
     if (!silent) toast('Курс обновлён')
   } catch (e: any) {
     // keep the cached rates; only bother the user when they asked for it
