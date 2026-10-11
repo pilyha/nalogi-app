@@ -2,9 +2,11 @@ import { useRef, useState } from 'react'
 import { sortedYears } from '../calc'
 import { XLSX_MIME, buildWorkbook } from '../excel'
 import { readWorkbook } from '../excelImport'
-import { KEY, normalize, replaceData, update, useData, isEmpty, hadSaveError } from '../store'
+import { KEY, normalize, nextVersion, replaceData, update, useData, isEmpty, hadSaveError } from '../store'
 import type { AppData } from '../types'
+import { disconnect, getConfig } from '../sync'
 import { ConfirmButton, Sheet, toast } from './common'
+import { SyncSettings } from './SyncPanel'
 import { refreshIfStale } from './useRates'
 
 type ShareResult = 'shared' | 'downloaded' | 'cancelled' | 'needs-tap'
@@ -54,9 +56,12 @@ interface Incoming {
   fileTime: number
 }
 
-/** Replace everything with imported data, but keep exchange rates if ours are newer. */
+/**
+ * Replace everything with imported data, but keep exchange rates if ours are newer.
+ * The import is a new version for sync, while its content dates from the file's save time.
+ */
 function applyImport(current: AppData, { data, fileTime }: Incoming) {
-  let next: AppData = { ...data, updatedAt: fileTime }
+  let next: AppData = { ...data, updatedAt: nextVersion(), editedAt: fileTime }
   if (current.rates && (!next.rates || current.rates.fetchedAt > next.rates.fetchedAt)) next = { ...next, rates: current.rates }
   replaceData(next)
   refreshIfStale()
@@ -137,6 +142,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet title="Данные" onClose={onClose}>
+      <SyncSettings />
+
       <section className="group">
         <h4>Экспорт</h4>
         <button type="button" className="btn primary" onClick={exportExcel} disabled={busy}>
@@ -174,9 +181,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
         {incoming && (
           <div className="banner warn">
             <p>Заменить все текущие данные ({summary(data)}) данными из файла ({summary(incoming.data)})?</p>
-            {data.updatedAt != null && data.updatedAt > incoming.fileTime && (
+            {(data.editedAt ?? 0) > incoming.fileTime && (
               <p className="bad">
-                ⚠️ Здесь есть изменения новее этого файла: последняя правка {dateTimeText(data.updatedAt)}, файл сохранён{' '}
+                ⚠️ Здесь есть изменения новее этого файла: последняя правка {dateTimeText(data.editedAt!)}, файл сохранён{' '}
                 {dateTimeText(incoming.fileTime)}. Они пропадут.
               </p>
             )}
@@ -202,8 +209,9 @@ export function Settings({ onClose }: { onClose: () => void }) {
       <section className="group">
         <h4>Хранение</h4>
         <p className="small">
-          Все данные хранятся только на этом устройстве, никуда не отправляются. iOS может очистить данные сайта, если
-          приложением долго не пользоваться, поэтому регулярно делай экспорт.
+          {getConfig()
+            ? 'Данные хранятся на этом устройстве и, зашифрованными, в твоём приватном репозитории на GitHub — оттуда их получат другие устройства.'
+            : 'Все данные хранятся только на этом устройстве, никуда не отправляются. iOS может очистить данные сайта, если приложением долго не пользоваться, поэтому регулярно делай экспорт или включи синхронизацию.'}
         </p>
         {hadSaveError() && <p className="bad small">Не удалось сохранить последние изменения — память браузера недоступна.</p>}
         <ConfirmButton
@@ -212,6 +220,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
           onConfirm={() => {
             // only our key: other sites on the same github.io origin share this storage
             localStorage.removeItem(KEY)
+            disconnect()
             location.reload()
           }}
         />

@@ -46,6 +46,7 @@ export function normalize(raw: any): AppData {
     exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : undefined,
     lastBackupAt: raw.lastBackupAt,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : undefined,
+    editedAt: typeof raw.editedAt === 'number' ? raw.editedAt : undefined,
     years,
     accounts: (raw.accounts ?? []).map((a: any, i: number) => ({
       id: String(a.id ?? `a${i}`),
@@ -84,11 +85,25 @@ export function getData() {
   return state
 }
 
+let versionFloor = () => 0
+/** Sync tells the store which version it last agreed on, so new versions always land above it. */
+export function setVersionFloor(fn: () => number) {
+  versionFloor = fn
+}
+
+/** A version newer than anything seen here, even if this device's clock lags behind. */
+export function nextVersion() {
+  return Math.max(Date.now(), (state.updatedAt ?? 0) + 1, versionFloor() + 1)
+}
+
 /** Mutate a copy of the data and save it.  `touch: false` for changes the user didn't make (rates, backups). */
 export function update(fn: (draft: AppData) => void, { touch = true } = {}) {
   const draft = structuredClone(state)
   fn(draft)
-  if (touch) draft.updatedAt = Date.now()
+  if (touch) {
+    draft.updatedAt = nextVersion()
+    draft.editedAt = Date.now()
+  }
   state = draft
   persist()
   listeners.forEach((l) => l())
@@ -100,14 +115,29 @@ export function replaceData(next: AppData) {
   listeners.forEach((l) => l())
 }
 
+// The installed app and a browser tab share this storage; keep each window up to date
+// so one never saves (and syncs) a stale copy over the other's changes.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY || !e.newValue) return
+    try {
+      state = normalize(JSON.parse(e.newValue))
+      listeners.forEach((l) => l())
+    } catch {
+      /* ignore a malformed write */
+    }
+  })
+}
+
+export function subscribe(l: () => void) {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
 export function useData(): AppData {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-    () => state,
-  )
+  return useSyncExternalStore(subscribe, () => state)
 }
 
 export const hadSaveError = () => saveError

@@ -9,6 +9,7 @@ import { Income } from './ui/Income'
 import { Settings } from './ui/Settings'
 import { Taxes } from './ui/Taxes'
 import { refreshIfStale } from './ui/useRates'
+import { startAutoSync } from './sync'
 
 type Tab = 'home' | 'income' | 'taxes' | 'accounts' | 'balances'
 
@@ -34,6 +35,7 @@ export function App() {
       update((d) => ensureYear(d, now), { touch: false })
     }
     refreshIfStale()
+    startAutoSync()
     const onVisible = () => document.visibilityState === 'visible' && refreshIfStale()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)

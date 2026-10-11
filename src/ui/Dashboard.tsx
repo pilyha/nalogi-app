@@ -4,6 +4,8 @@ import { isEmpty, useData } from '../store'
 import { BalanceChart } from './BalanceChart'
 import { Card, IconButton, Icons, Page } from './common'
 import { useRates } from './useRates'
+import { useSync } from '../sync'
+import { ConflictBanner, syncLine } from './SyncPanel'
 
 const BACKUP_REMIND_MS = 14 * 24 * 3600 * 1000
 
@@ -15,6 +17,7 @@ function isIOSBrowserTab() {
 export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void; goTaxes: (year: number) => void }) {
   const data = useData()
   const { refresh, loading } = useRates()
+  const sync = useSync()
   const total = accountsTotal(data.accounts, data.rates)
   const unpaid = unpaidTaxes(data)
   const unpaidSum = unpaid.reduce((a, u) => a + u.amount, 0)
@@ -30,7 +33,8 @@ export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void;
     groups.set(k, [...(groups.get(k) ?? []), u])
   }
 
-  const backupDue = !empty && (!data.lastBackupAt || Date.now() - data.lastBackupAt > BACKUP_REMIND_MS)
+  const lastSafe = Math.max(data.lastBackupAt ?? 0, sync.kind === 'idle' ? sync.at ?? 0 : 0)
+  const backupDue = !empty && Date.now() - lastSafe > BACKUP_REMIND_MS
   const r = data.rates
 
   return (
@@ -39,6 +43,12 @@ export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void;
         <div className="banner">
           <strong>Установи приложение:</strong> нажми «Поделиться» → «На экран „Домой“». Данные в установленном приложении хранятся отдельно от Safari — импортируй их уже там.
         </div>
+      )}
+      <ConflictBanner />
+      {sync.kind === 'error' && (
+        <button type="button" className="banner warn" onClick={openSettings}>
+          {syncLine(sync)} ›
+        </button>
       )}
       {empty && (
         <Card title="Начало">
@@ -122,6 +132,7 @@ export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void;
           <p className="muted small">Курс ещё не загружен — нужен интернет.</p>
         )}
       </Card>
+      {sync.kind !== 'off' && sync.kind !== 'error' && <p className="muted small center">☁︎ {syncLine(sync)}</p>}
     </Page>
   )
 }

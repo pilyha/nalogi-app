@@ -51,8 +51,10 @@ export interface AppData {
   version: 1
   exportedAt?: string
   lastBackupAt?: number
-  /** ms of the last change made by the user (rate refreshes don't count) */
+  /** version for sync: grows with every edit or import on any device (rate refreshes don't count) */
   updatedAt?: number
+  /** wall-clock time of the last edit contained in this data — compared with a file's save time on import */
+  editedAt?: number
   years: Record<string, YearData>
   accounts: Account[]
   rates: Rates | null
