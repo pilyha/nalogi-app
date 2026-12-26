@@ -150,7 +150,7 @@ const TYPES: Record<string, string> = {
   black: 'Чёрная', white: 'Белая', platinum: 'Платиновая', iron: 'Железная', yellow: 'Детская', fop: 'ФОП', eAid: 'єПідтримка',
 }
 
-/** A Monobank card, account or jar as the rest of the app sees it. */
+/** A Monobank card or account as the rest of the app sees it.  Jars are left out: the user doesn't count or want to see them. */
 export interface MonoItem {
   hash: string
   id: string
@@ -158,24 +158,17 @@ export interface MonoItem {
   currency: string
   /** own money: the credit limit is not ours */
   balance: number
-  jar: boolean
 }
 
-export function monoItems(saved: Pick<Saved, 'accounts' | 'jars'> | null): MonoItem[] {
+export function monoItems(saved: Pick<Saved, 'accounts'> | null): MonoItem[] {
   if (!saved) return []
   const currency = (code: number) => CODES[code] ?? String(code)
-  return [
-    ...saved.accounts.map((a) => ({
-      hash: `mono:${a.id}`, id: a.id, currency: currency(a.currencyCode), jar: false,
-      // FOP accounts may have no card: the end of the IBAN tells them apart
-      label: [TYPES[a.type] ?? a.type, a.last4 ?? a.iban?.slice(-4)].filter(Boolean).join(' ·'),
-      balance: (a.balance - a.creditLimit) / 100,
-    })),
-    ...saved.jars.map((j) => ({
-      hash: `mono:${j.id}`, id: j.id, currency: currency(j.currencyCode), jar: true,
-      label: j.title || 'Банка', balance: j.balance / 100,
-    })),
-  ]
+  return saved.accounts.map((a) => ({
+    hash: `mono:${a.id}`, id: a.id, currency: currency(a.currencyCode),
+    // FOP accounts may have no card: the end of the IBAN tells them apart
+    label: [TYPES[a.type] ?? a.type, a.last4 ?? a.iban?.slice(-4)].filter(Boolean).join(' ·'),
+    balance: (a.balance - a.creditLimit) / 100,
+  }))
 }
 
 const kyivDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Kyiv' })
