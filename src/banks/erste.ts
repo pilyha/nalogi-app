@@ -203,7 +203,7 @@ async function saveAccount(data: AccountData) {
 
 /* ---------- Worker calls ---------- */
 
-class BankError extends Error {
+export class BankError extends Error {
   constructor(readonly status: number, readonly code: string | undefined, message: string) {
     super(message)
   }
@@ -213,6 +213,10 @@ function explain(status: number, code: string | undefined, message: string | und
   if (code === 'BAD_APP_SECRET') return 'Worker не принял секрет: проверь его в настройках банков'
   if (code === 'ORIGIN_NOT_ALLOWED') return 'Worker не пускает этот адрес приложения (ALLOWED_ORIGINS в wrangler.toml)'
   if (code === 'NOT_CONFIGURED') return 'В Worker не заданы EB_APP_ID или EB_PRIVATE_KEY'
+  if (code === 'MONO_NOT_CONFIGURED') return 'В Worker не задан токен Mono (MONO_TOKEN)'
+  if (code === 'MONO_BAD_TOKEN') return 'Mono не принял токен: создай новый и обнови его в Worker'
+  if (code === 'MONO_RATE_LIMIT') return 'Mono отвечает раз в минуту: попробуй чуть позже'
+  if (code === 'NOT_FOUND') return 'Worker не знает этот запрос: выложи его новую версию'
   if (code === 'ASPSP_RATE_LIMIT_EXCEEDED' || status === 429) return 'Банк ограничил число запросов: попробуй через несколько часов'
   if (code === 'EXPIRED_SESSION' || code === 'REVOKED_SESSION' || code === 'CLOSED_SESSION' || code === 'INVALID_SESSION') {
     return 'Доступ к банку закончился: войди в банк заново'
@@ -220,7 +224,7 @@ function explain(status: number, code: string | undefined, message: string | und
   return [code, message].filter(Boolean).join(': ') || `Ошибка ${status}`
 }
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+export async function call<T>(path: string, body?: unknown): Promise<T> {
   const settings = state.settings
   if (!settings) throw new Error('Сначала укажи адрес Worker и секрет')
   let res: Response

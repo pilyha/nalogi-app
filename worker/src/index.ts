@@ -4,17 +4,22 @@
  * Enable Banking does not answer browser requests (no CORS) and the application's
  * private key must not live in the page, so the app calls this Worker instead.
  * The Worker holds the key, signs each request and passes on only what the app
- * needs to read accounts: no payments, nothing else.
+ * needs to read accounts: no payments, nothing else.  Monobank's personal token
+ * is kept here too (src/mono.ts), so no device has to store it.
  *
- * Secrets (wrangler secret put): EB_APP_ID, EB_PRIVATE_KEY, APP_SECRET.
+ * Secrets (wrangler secret put): EB_APP_ID, EB_PRIVATE_KEY, APP_SECRET, MONO_TOKEN.
  * The app sends APP_SECRET as "Authorization: Bearer <secret>".
  */
 import { ebFetch, type EbCredentials } from './eb'
+import { mono } from './mono'
 
 interface Env {
   EB_APP_ID: string
   EB_PRIVATE_KEY: string
   APP_SECRET: string
+  MONO_TOKEN?: string
+  /** another Monobank address, for local tests */
+  MONO_API?: string
   ALLOWED_ORIGINS?: string
 }
 
@@ -139,6 +144,15 @@ export default {
 
     const given = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '')
     if (!sameSecret(given, env.APP_SECRET ?? '')) return json(401, { error: 'BAD_APP_SECRET', message: 'wrong app secret' }, headers)
+    const path = new URL(request.url).pathname
+    if (path.startsWith('/mono/')) {
+      try {
+        const answer = await mono(request.method, path, env.MONO_TOKEN, env.MONO_API)
+        return answer ? json(answer.status, answer.body, headers) : json(404, { error: 'NOT_FOUND' }, headers)
+      } catch (e) {
+        return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
+      }
+    }
     if (!env.EB_APP_ID || !env.EB_PRIVATE_KEY) return json(500, { error: 'NOT_CONFIGURED', message: 'EB_APP_ID or EB_PRIVATE_KEY is not set' }, headers)
 
     try {

@@ -8,17 +8,19 @@ import { uid } from '../calc'
 import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
+import { disconnectMono } from '../banks/mono'
+import { MonoConnect } from './MonoPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
 const CURRENCY_SIGN: Record<string, string> = { PLN: 'zł', EUR: '€', USD: '$', UAH: '₴' }
 
-const amount = (n: number, currency: string, plus = false) =>
+export const amount = (n: number, currency: string, plus = false) =>
   `${n < 0 ? '−' : plus && n > 0 ? '+' : ''}${money(Math.abs(n))} ${CURRENCY_SIGN[currency] ?? currency}`
 
 /** "2026-12-24" -> "24.12" */
-const dayMonth = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`
+export const dayMonth = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`
 const fullDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString('ru-RU') : '?')
-const monthTitle = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
+export const monthTitle = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
 
 /* ---------- settings sheet ---------- */
 
@@ -33,7 +35,7 @@ function WorkerForm() {
   return (
     <>
       <p className="small">
-        Erste Bank Polska подключается через твой Cloudflare Worker (папка worker/ в репозитории): ключ Enable Banking хранится
+        Erste и Mono подключаются через твой Cloudflare Worker (папка worker/ в репозитории): ключи банков хранятся
         в нём, а не в приложении. Операции сохраняются только на этом устройстве.
       </p>
       <label className="field">
@@ -103,7 +105,7 @@ function ErsteConnect() {
       <button type="button" className="btn primary" disabled={busy} onClick={login}>
         {s.busy === 'login' ? 'Готовлю вход…' : s.session ? 'Войти в банк заново' : 'Подключить Erste'}
       </button>
-      <ConfirmButton label="Забыть адрес и секрет Worker" confirmLabel="Забыть? Нажми ещё раз" onConfirm={forgetSettings} />
+      <ConfirmButton label="Забыть адрес и секрет Worker" confirmLabel="Забыть? Операции Mono удалятся. Нажми ещё раз" onConfirm={() => { forgetSettings(); disconnectMono() }} />
     </>
   )
 }
@@ -116,6 +118,7 @@ export function BankSettings() {
       {s.settings ? <ErsteConnect /> : <WorkerForm />}
       {s.error && <p className="bad small">{s.error}</p>}
       {s.warning && <p className="muted small">{s.warning}</p>}
+      {s.settings && <MonoConnect />}
     </section>
   )
 }
@@ -123,10 +126,9 @@ export function BankSettings() {
 /* ---------- accounts tab ---------- */
 
 /** Ties the bank account to an account of the app, so its money is in the totals once. */
-function LinkSection({ account }: { account: ErsteAccount }) {
+export function LinkSection({ account }: { account: { hash: string; currency: string; label: string; balance: number | null } }) {
   const { accounts } = useData()
   const links = useLinks()
-  const balance = useBanks().data[account.hash]?.balance
   const current = accounts.find((a) => a.id === links.find((l) => l.hash === account.hash)?.accountId)
 
   if (current) {
@@ -141,7 +143,7 @@ function LinkSection({ account }: { account: ErsteAccount }) {
 
   const candidates = accounts.filter((a) => a.currency === account.currency && !links.some((l) => l.accountId === a.id))
   const addNew = () => {
-    const created: Account = { id: uid(), name: accountLabel(account), currency: account.currency as Currency, balance: balance?.amount ?? 0 }
+    const created: Account = { id: uid(), name: account.label, currency: account.currency as Currency, balance: account.balance ?? 0 }
     update((d) => {
       d.accounts.push(created)
     })
@@ -177,7 +179,7 @@ function AccountSheet({ session, account, onClose }: { session: ErsteSession; ac
 
   return (
     <Sheet title={accountLabel(account)} onClose={onClose}>
-      <LinkSection account={account} />
+      <LinkSection account={{ hash: account.hash, currency: account.currency, label: accountLabel(account), balance: data?.balance?.amount ?? null }} />
       <div className="btn-row">
         <button type="button" className="btn ghost" aria-label="Предыдущий месяц" disabled={i < 0 || i >= months.length - 1} onClick={() => setMonth(months[i + 1])}>‹</button>
         <p className="label center">{monthTitle(month)}</p>

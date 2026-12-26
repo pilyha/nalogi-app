@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import { getData, subscribe as subscribeData, update } from '../store'
 import type { Account } from '../types'
-import { getBanks, subscribeBanks, type BanksState, type ErsteAccount } from './erste'
+import { getBanks, subscribeBanks, useBanks, type BanksState, type ErsteAccount } from './erste'
+import { getMono, monoItems, subscribeMono, useMono, type MonoState } from './mono'
 
 /*
  * Which bank account stands behind which account of the app.
@@ -97,14 +98,25 @@ export const useLinks = () =>
 /** Bank accounts this device is logged in to; without a login a linked account is an ordinary one again. */
 export const bankAccounts = (b: BanksState): ErsteAccount[] => (b.settings && b.session ? b.session.accounts : [])
 
-const bankSides = (b: BanksState): BankSide[] =>
-  bankAccounts(b).map((a) => {
+const monoAccounts = (b: BanksState, m: MonoState) => (b.settings ? monoItems(m.saved) : [])
+
+const bankSides = (b: BanksState, m: MonoState): BankSide[] => [
+  ...bankAccounts(b).map((a) => {
     const balance = b.data[a.hash]?.balance
     return { hash: a.hash, currency: balance?.currency || a.currency, balance: balance ? balance.amount : null }
-  })
+  }),
+  ...monoAccounts(b, m),
+]
+
+/** Ids of the app's accounts that a bank card on the Accounts tab already lists. */
+export function useLinkedIds(): Set<string> {
+  const [b, m, list] = [useBanks(), useMono(), useLinks()]
+  const shown = new Set([...bankAccounts(b), ...monoAccounts(b, m)].map((a) => a.hash))
+  return new Set(list.filter((l) => shown.has(l.hash)).map((l) => l.accountId))
+}
 
 function apply() {
-  const result = reconcile(links, getData().accounts, bankSides(getBanks()))
+  const result = reconcile(links, getData().accounts, bankSides(getBanks(), getMono()))
   setLinks(result.links)
   if (!result.changes.length) return
   update(
@@ -119,7 +131,7 @@ function apply() {
 }
 
 /** One bank account stands behind one account of the app, and the other way round. */
-export function link(bank: ErsteAccount, account: Account) {
+export function link(bank: { hash: string }, account: Account) {
   const rest = links.filter((l) => l.hash !== bank.hash && l.accountId !== account.id)
   setLinks([...rest, { hash: bank.hash, accountId: account.id, name: account.name, currency: account.currency }])
   apply()
@@ -130,6 +142,7 @@ export const unlink = (hash: string) => setLinks(links.filter((l) => l.hash !== 
 /** Keeps linked balances equal to the bank's after a refresh, a sync or an import. */
 export function startLinks() {
   subscribeBanks(apply)
+  subscribeMono(apply)
   subscribeData(apply)
   apply()
 }

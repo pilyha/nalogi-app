@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { useBanks } from '../banks/erste'
-import { bankAccounts, useLinks } from '../banks/links'
+import { useLinkedIds } from '../banks/links'
 import { accountUAH, accountsTotal, uid } from '../calc'
 import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, AccountKind, Currency } from '../types'
 import { BankCard } from './BankPanel'
+import { MonoCard } from './MonoPanel'
 import { AmountField, Card, ConfirmButton, IconButton, Icons, Page, Segmented, Sheet } from './common'
 import { useRates } from './useRates'
 
@@ -62,8 +62,7 @@ export function Accounts() {
   const { refresh, loading } = useRates()
   const [editing, setEditing] = useState<Account | 'new' | null>(null)
   const total = accountsTotal(data.accounts, data.rates)
-  const inBank = new Set(bankAccounts(useBanks()).map((a) => a.hash))
-  const linkedIds = new Set(useLinks().filter((l) => inBank.has(l.hash)).map((l) => l.accountId))
+  const linkedIds = useLinkedIds()
   // linked accounts are listed once, in the bank's own card
   const manual = data.accounts.filter((a) => !linkedIds.has(a.id))
   const debts = manual.filter((a) => a.balance < 0)
@@ -89,6 +88,7 @@ export function Accounts() {
         {!data.rates && <p className="muted small">Нет курса — валютные счета пока не учитываются.</p>}
       </Card>
       <BankCard />
+      <MonoCard />
       {(data.accounts.length === 0 || plain.length > 0) && (
         <Card title={plain.length < data.accounts.length ? 'Остальные счета' : undefined}>
           {data.accounts.length === 0 && <p className="muted small">Счетов пока нет. Нажми +, чтобы добавить.</p>}
