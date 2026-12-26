@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { randomBytes, webcrypto } from 'node:crypto'
-import worker from '../src/index'
+import worker, { LoginLimit } from '../src/index'
 
 const ORIGIN = 'https://pilyha.github.io'
 
@@ -17,11 +17,15 @@ async function main() {
   const keyPath = process.argv[2]
   if (!keyPath) throw new Error('usage: npx tsx worker/test/check.ts <key.pem>')
   const secret = randomBytes(24).toString('hex')
+  const kept = new Map<string, unknown>()
+  const limit = new LoginLimit({ storage: { get: async (k: string) => kept.get(k) as any, put: async (k: string, v: unknown) => void kept.set(k, v) } })
   const env = {
     EB_APP_ID: basename(keyPath).replace(/[.]pem$/i, ''),
     EB_PRIVATE_KEY: readFileSync(keyPath, 'utf8'),
     APP_SECRET: secret,
     ALLOWED_ORIGINS: `${ORIGIN},http://localhost:5173`,
+    APP_PASSWORD: randomBytes(12).toString('hex'),
+    LOGIN_LIMIT: { idFromName: () => '', get: () => limit },
   }
   const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`https://worker.test${path}`, init), env)
   const auth = { Authorization: `Bearer ${secret}`, Origin: ORIGIN }
@@ -57,6 +61,16 @@ async function main() {
   } else {
     console.log(`     ${JSON.stringify(body)}`)
   }
+
+  // the same through the app's own address, signed in with the password
+  const here = 'https://worker.test'
+  const entered = await call('/api/login', { method: 'POST', headers: { Origin: here }, body: JSON.stringify({ password: env.APP_PASSWORD }) })
+  const cookie = (entered.headers.get('Set-Cookie') ?? '').split(';')[0]
+  const own = await call('/api/info?country=PL', { headers: { Cookie: cookie } })
+  const ownBody = (await own.json()) as typeof body
+  expect('GET /api/info after signing in', own.status === 200 && ownBody.banks?.length === body.banks?.length, `HTTP ${own.status}, banks: ${ownBody.banks?.length}`)
+  const signedOut = await call('/api/info?country=PL')
+  expect('GET /api/info without signing in is refused', signedOut.status === 401, `HTTP ${signedOut.status}`)
 
   // --auth: also start (and then abandon) a bank authorisation; nobody logs in
   const erste = body.banks?.find((b) => /erste/i.test(b.name))

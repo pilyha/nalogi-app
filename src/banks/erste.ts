@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /*
  * Erste Bank Polska through Enable Banking, by way of our Cloudflare Worker
- * (worker/), which holds the Enable Banking key.  Everything here stays on this
- * device: the Worker address and secret and the bank session in localStorage,
+ * (worker/), which holds the Enable Banking key and normally serves this app too.
+ * Everything here stays on this device: the bank session in localStorage,
  * the operations in IndexedDB (full history can outgrow localStorage).
  *
  * Operations are stored as the bank sent them; the view the app shows is built
@@ -112,6 +112,8 @@ export interface AccountData {
 }
 
 export interface BanksState {
+  /** the page is served by our Worker: banks need only a sign-in */
+  hosted: boolean
   settings: BankSettings | null
   session: ErsteSession | null
   pending: Pending | null
@@ -168,6 +170,7 @@ async function dbRequest<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
 /* ---------- state ---------- */
 
 let state: BanksState = {
+  hosted: false,
   settings: read<BankSettings>(SETTINGS_KEY),
   session: read<ErsteSession>(SESSION_KEY),
   pending: read<Pending>(PENDING_KEY),
@@ -210,7 +213,8 @@ export class BankError extends Error {
 }
 
 function explain(status: number, code: string | undefined, message: string | undefined): string {
-  if (code === 'BAD_APP_SECRET') return 'Worker не принял секрет: проверь его в настройках банков'
+  if (code === 'SIGNED_OUT') return 'Вход закончился: введи пароль в настройках, в разделе «Банки»'
+  if (code === 'BAD_APP_SECRET') return 'Worker не принял секрет этого устройства'
   if (code === 'ORIGIN_NOT_ALLOWED') return 'Worker не пускает этот адрес приложения (ALLOWED_ORIGINS в wrangler.toml)'
   if (code === 'NOT_CONFIGURED') return 'В Worker не заданы EB_APP_ID или EB_PRIVATE_KEY'
   if (code === 'MONO_NOT_CONFIGURED') return 'В Worker не задан токен Mono (MONO_TOKEN)'
@@ -226,21 +230,22 @@ function explain(status: number, code: string | undefined, message: string | und
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
   const settings = state.settings
-  if (!settings) throw new Error('Сначала укажи адрес Worker и секрет')
+  if (!settings) throw new Error('Сначала войди в настройках, в разделе «Банки»')
   let res: Response
   try {
-    res = await fetch(settings.workerUrl.replace(/[/]+$/, '') + path, {
+    res = await fetch((settings.workerUrl ? settings.workerUrl.replace(/[/]+$/, '') : './api') + path, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { Authorization: `Bearer ${settings.secret}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { ...(settings.secret ? { Authorization: `Bearer ${settings.secret}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new Error('Нет связи с Worker: проверь адрес и интернет')
+    throw new Error('Нет связи с сервером: проверь интернет')
   }
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
   if (!res.ok) {
     const code = typeof data.error === 'string' ? data.error : typeof data.code === 'string' ? data.code : undefined
     const message = typeof data.message === 'string' ? data.message : undefined
+    if (code === 'SIGNED_OUT') setSignedIn(false)
     throw new BankError(res.status, code, explain(res.status, code, message))
   }
   return data as T
@@ -260,16 +265,50 @@ async function run(busy: 'login' | 'refresh', task: () => Promise<void>) {
 
 /* ---------- settings ---------- */
 
-/** The Worker address as typed, with https:// added when it is missing. */
-export function workerAddress(typed: string): string {
-  const s = typed.trim()
-  return !s || /^https?:[/][/]/i.test(s) ? s : `https://${s}`
+/** Served by our Worker, the app calls it at its own address and the browser sends the sign-in cookie. */
+const HERE: BankSettings = { workerUrl: '', secret: '' }
+
+/** Learns whether the Worker serves this page and whether this device is signed in. */
+async function checkSignIn() {
+  try {
+    const res = await fetch('./api/me', { cache: 'no-store' })
+    const me = (await res.json()) as { app?: string; signedIn?: boolean }
+    if (me.app !== 'nalogi') return
+    setState({ hosted: true })
+    setSignedIn(!!me.signedIn)
+  } catch {
+    /* another host, or offline: what is saved stays */
+  }
 }
 
-export function saveSettings(settings: BankSettings) {
-  const next = { ...settings, workerUrl: workerAddress(settings.workerUrl), secret: settings.secret.trim() }
-  write(SETTINGS_KEY, next)
-  setState({ settings: next, error: null })
+function setSignedIn(yes: boolean) {
+  if (yes === !!state.settings) return
+  const settings = yes ? HERE : null
+  write(SETTINGS_KEY, settings)
+  setState(yes ? { settings, error: null } : { settings })
+}
+
+/** Signs in with the app's password; returns what went wrong, or null. */
+export async function signIn(password: string): Promise<string | null> {
+  try {
+    const res = await fetch('./api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) })
+    if (res.ok) {
+      setSignedIn(true)
+      return null
+    }
+    const { error } = (await res.json().catch(() => ({}))) as { error?: string }
+    if (error === 'WRONG_PASSWORD') return 'Пароль не подошёл'
+    if (error === 'TOO_MANY_ATTEMPTS') return 'Слишком много попыток: подожди 15 минут'
+    if (error === 'PASSWORD_NOT_SET') return 'Пароль ещё не задан в Cloudflare (worker/setup-password.ps1)'
+    return `Не получилось войти: ошибка ${res.status}`
+  } catch {
+    return 'Нет связи с сервером: проверь интернет'
+  }
+}
+
+export async function signOut() {
+  await fetch('./api/logout', { method: 'POST' }).catch(() => {})
+  setSignedIn(false)
 }
 
 export function forgetSettings() {
@@ -542,12 +581,15 @@ let started = false
 export async function initBanks() {
   if (started) return
   started = true
+  const checked = checkSignIn()
   try {
     const stored = await dbRequest<AccountData[]>('readonly', (s) => s.getAll())
     setState({ data: Object.fromEntries(stored.map((d) => [d.hash, d])) })
   } catch {
     setState({ warning: 'Хранилище операций недоступно: банк будет скачиваться при каждом запуске' })
   }
+
+  await checked
 
   const params = new URLSearchParams(location.search)
   if (params.has('code') || params.has('error')) {

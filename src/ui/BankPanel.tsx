@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
 import {
-  accountLabel, accountMonths, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, saveSettings,
-  sessionExpired, startLogin, useBanks, workerAddress, type ErsteAccount, type ErsteSession,
+  accountLabel, accountMonths, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, signIn, signOut,
+  sessionExpired, startLogin, useBanks, type ErsteAccount, type ErsteSession,
 } from '../banks/erste'
 import { link, unlink, useLinks } from '../banks/links'
 import { uid } from '../calc'
 import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
-import { disconnectMono } from '../banks/mono'
+import { disconnectMono, useMono } from '../banks/mono'
 import { MonoConnect } from './MonoPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
@@ -24,33 +24,28 @@ export const monthTitle = (month: string) => new Date(`${month}-01T12:00:00`).to
 
 /* ---------- settings sheet ---------- */
 
-function WorkerForm() {
-  const [url, setUrl] = useState('')
-  const [secret, setSecret] = useState('')
-  const problem = !/^https?:[/][/][^/ ]+[.:][^/ ]+/i.test(workerAddress(url))
-    ? 'Впиши адрес Worker, например nalogi-banks.имя.workers.dev'
-    : secret.trim().length < 16
-      ? `Впиши секрет целиком${secret.trim() ? `: сейчас символов ${secret.trim().length}, нужно не меньше 16` : ''}`
-      : null
+/** The app's password, asked once per device. */
+export function SignInForm() {
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const submit = async () => {
+    setBusy(true)
+    setProblem(await signIn(password))
+    setBusy(false)
+  }
   return (
-    <>
-      <p className="small">
-        Erste и Mono подключаются через твой Cloudflare Worker (папка worker/ в репозитории): ключи банков хранятся
-        в нём, а не в приложении. Операции сохраняются только на этом устройстве.
-      </p>
+    <form onSubmit={(e) => { e.preventDefault(); void submit() }}>
+      <p className="small">Введи пароль приложения, чтобы подключить Erste и Mono. На этом устройстве он нужен один раз.</p>
+      {/* lets the phone and the browser save the password */}
+      <input type="text" name="username" autoComplete="username" value="nalogi" readOnly hidden />
       <label className="field">
-        Адрес Worker
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://nalogi-banks.…workers.dev" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+        Пароль
+        <input type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
-      <label className="field">
-        Секрет Worker (APP_SECRET)
-        <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
-      </label>
-      <button type="button" className="btn primary" disabled={problem !== null} onClick={() => saveSettings({ workerUrl: url, secret })}>
-        Сохранить
-      </button>
-      {problem && <p className="muted small">{problem}</p>}
-    </>
+      <button type="submit" className="btn primary" disabled={busy || !password}>{busy ? 'Вхожу…' : 'Войти'}</button>
+      {problem && <p className="bad small">{problem}</p>}
+    </form>
   )
 }
 
@@ -105,25 +100,47 @@ function ErsteConnect() {
       <button type="button" className="btn primary" disabled={busy} onClick={login}>
         {s.busy === 'login' ? 'Готовлю вход…' : s.session ? 'Войти в банк заново' : 'Подключить Erste'}
       </button>
-      <ConfirmButton label="Забыть адрес и секрет Worker" confirmLabel="Забыть? Операции Mono удалятся. Нажми ещё раз" onConfirm={() => { forgetSettings(); disconnectMono() }} />
     </>
   )
 }
 
 export function BankSettings() {
   const s = useBanks()
+  // the public page has no banks; a device connected there before keeps them until it moves
+  if (!s.hosted && !s.settings) return null
   return (
     <section className="group">
       <h4>Банки</h4>
-      {s.settings ? <ErsteConnect /> : <WorkerForm />}
+      {!!s.settings?.workerUrl && (
+        <p className="small">
+          Приложение переехало на <a href={s.settings.workerUrl}>новый адрес</a>, там банкам нужен только пароль. Данные сами
+          не перейдут: сначала сохрани здесь «Резервная копия (JSON)» ниже, потом импортируй её там.
+        </p>
+      )}
+      {s.settings ? <ErsteConnect /> : <SignInForm />}
       {s.error && <p className="bad small">{s.error}</p>}
       {s.warning && <p className="muted small">{s.warning}</p>}
       {s.settings && <MonoConnect />}
+      {s.settings && (
+        <ConfirmButton
+          label={s.hosted ? 'Выйти на этом устройстве' : 'Забыть адрес и секрет Worker'}
+          confirmLabel="Операции Mono удалятся с устройства. Нажми ещё раз"
+          onConfirm={() => { if (s.hosted) void signOut(); else forgetSettings(); disconnectMono() }}
+        />
+      )}
     </section>
   )
 }
 
 /* ---------- accounts tab ---------- */
+
+/** Asks for the password where bank accounts were shown before the sign-in ran out. */
+export function SignedOutCard() {
+  const s = useBanks()
+  const mono = useMono()
+  if (!s.hosted || s.settings || !(s.session || mono.saved)) return null
+  return <Card title="Банки"><SignInForm /></Card>
+}
 
 /** Ties the bank account to an account of the app, so its money is in the totals once. */
 export function LinkSection({ account }: { account: { hash: string; currency: string; label: string; balance: number | null } }) {

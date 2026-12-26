@@ -4,7 +4,7 @@ import { accountUAH, accountsTotal, uid } from '../calc'
 import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, AccountKind, Currency } from '../types'
-import { BankCard } from './BankPanel'
+import { BankCard, SignedOutCard } from './BankPanel'
 import { MonoCard } from './MonoPanel'
 import { AmountField, Card, ConfirmButton, IconButton, Icons, Page, Segmented, Sheet } from './common'
 import { useRates } from './useRates'
@@ -89,6 +89,7 @@ export function Accounts() {
       </Card>
       <BankCard />
       <MonoCard />
+      <SignedOutCard />
       {(data.accounts.length === 0 || plain.length > 0) && (
         <Card title={plain.length < data.accounts.length ? 'Остальные счета' : undefined}>
           {data.accounts.length === 0 && <p className="muted small">Счетов пока нет. Нажми +, чтобы добавить.</p>}

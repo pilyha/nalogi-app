@@ -33,6 +33,7 @@ export default defineConfig({
         // the ExcelJS chunk is ~1 MB and must be cached for offline export
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
+        navigateFallbackDenylist: [/^[/]api[/]/],
       },
     }),
   ],

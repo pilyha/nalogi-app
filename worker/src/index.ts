@@ -8,15 +8,20 @@
  * is kept here too (src/mono.ts), so no device has to store it.
  *
  * Secrets (wrangler secret put): EB_APP_ID, EB_PRIVATE_KEY, APP_SECRET, MONO_TOKEN.
- * The app sends APP_SECRET as "Authorization: Bearer <secret>".
+ *
+ * The Worker also serves the app itself (../dist): there the user signs in with
+ * APP_PASSWORD (src/login.ts) and calls go to /api/...  An app opened elsewhere
+ * sends APP_SECRET as "Authorization: Bearer <secret>" instead.
  */
 import { ebFetch, type EbCredentials } from './eb'
+import { login, sameText, signedInUntil, type LoginEnv } from './login'
 import { mono } from './mono'
 
-interface Env {
+export { LoginLimit } from './login'
+
+interface Env extends LoginEnv {
   EB_APP_ID: string
   EB_PRIVATE_KEY: string
-  APP_SECRET: string
   MONO_TOKEN?: string
   /** another Monobank address, for local tests */
   MONO_API?: string
@@ -55,13 +60,7 @@ async function relay(res: Response, headers: Record<string, string>): Promise<Re
   return new Response(text || '{}', { status: res.status, headers: { 'Content-Type': 'application/json', ...headers } })
 }
 
-function sameSecret(given: string, expected: string): boolean {
-  const a = new TextEncoder().encode(given)
-  const b = new TextEncoder().encode(expected)
-  let diff = a.length ^ b.length
-  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0)
-  return diff === 0 && b.length >= 16
-}
+const sameSecret = (given: string, expected: string) => expected.length >= 16 && sameText(given, expected)
 
 async function readBody<T>(request: Request): Promise<T | null> {
   try {
@@ -84,16 +83,16 @@ async function info(creds: EbCredentials, country: string, headers: Record<strin
   }, headers)
 }
 
-async function route(request: Request, creds: EbCredentials, headers: Record<string, string>): Promise<Response> {
+async function route(request: Request, path: string, creds: EbCredentials, headers: Record<string, string>): Promise<Response> {
   const url = new URL(request.url)
-  const parts = url.pathname.split('/').filter(Boolean)
+  const parts = path.split('/').filter(Boolean)
   const method = request.method
 
-  if (method === 'GET' && url.pathname === '/info') {
+  if (method === 'GET' && path === '/info') {
     return info(creds, url.searchParams.get('country') ?? 'PL', headers)
   }
 
-  if (method === 'POST' && url.pathname === '/auth') {
+  if (method === 'POST' && path === '/auth') {
     const body = await readBody<{ bank?: { name?: string; country?: string }; redirect_url?: string; state?: string; valid_until?: string }>(request)
     if (!body?.bank?.name || !body.bank.country || !body.redirect_url || !body.state || !body.valid_until) {
       return json(400, { error: 'BAD_REQUEST', message: 'bank, redirect_url, state and valid_until are required' }, headers)
@@ -109,7 +108,7 @@ async function route(request: Request, creds: EbCredentials, headers: Record<str
     }), headers)
   }
 
-  if (method === 'POST' && url.pathname === '/sessions') {
+  if (method === 'POST' && path === '/sessions') {
     const body = await readBody<{ code?: string }>(request)
     if (!body?.code) return json(400, { error: 'BAD_REQUEST', message: 'code is required' }, headers)
     return relay(await ebFetch(creds, 'POST', '/sessions', { body: { code: body.code } }), headers)
@@ -134,9 +133,39 @@ async function route(request: Request, creds: EbCredentials, headers: Record<str
   return json(404, { error: 'NOT_FOUND' }, headers)
 }
 
+/** Answers an allowed request. */
+async function answer(request: Request, path: string, env: Env, headers: Record<string, string>): Promise<Response> {
+  if (path.startsWith('/mono/')) {
+    try {
+      const answer = await mono(request.method, path, env.MONO_TOKEN, env.MONO_API)
+      return answer ? json(answer.status, answer.body, headers) : json(404, { error: 'NOT_FOUND' }, headers)
+    } catch (e) {
+      return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
+    }
+  }
+  if (!env.EB_APP_ID || !env.EB_PRIVATE_KEY) return json(500, { error: 'NOT_CONFIGURED', message: 'EB_APP_ID or EB_PRIVATE_KEY is not set' }, headers)
+
+  try {
+    return await route(request, path, { appId: env.EB_APP_ID, privateKey: env.EB_PRIVATE_KEY }, headers)
+  } catch (e) {
+    return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url)
     const origin = request.headers.get('Origin')
+    if (url.pathname.startsWith('/api/')) {
+      // the app served from this address: a cookie, and no other site may call
+      if (origin && origin !== url.origin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, {})
+      const path = url.pathname.slice('/api'.length)
+      const own = await login(request, path, env)
+      if (own) return own
+      if (request.method !== 'GET' && origin !== url.origin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, {})
+      if ((await signedInUntil(request, env)) === null) return json(401, { error: 'SIGNED_OUT' }, {})
+      return answer(request, path, env, { 'Cache-Control': 'no-store' })
+    }
     const headers = corsHeaders(origin, env)
     const allowedOrigin = 'Access-Control-Allow-Origin' in headers
     if (request.method === 'OPTIONS') return new Response(null, { status: allowedOrigin ? 204 : 403, headers })
@@ -144,21 +173,6 @@ export default {
 
     const given = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '')
     if (!sameSecret(given, env.APP_SECRET ?? '')) return json(401, { error: 'BAD_APP_SECRET', message: 'wrong app secret' }, headers)
-    const path = new URL(request.url).pathname
-    if (path.startsWith('/mono/')) {
-      try {
-        const answer = await mono(request.method, path, env.MONO_TOKEN, env.MONO_API)
-        return answer ? json(answer.status, answer.body, headers) : json(404, { error: 'NOT_FOUND' }, headers)
-      } catch (e) {
-        return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
-      }
-    }
-    if (!env.EB_APP_ID || !env.EB_PRIVATE_KEY) return json(500, { error: 'NOT_CONFIGURED', message: 'EB_APP_ID or EB_PRIVATE_KEY is not set' }, headers)
-
-    try {
-      return await route(request, { appId: env.EB_APP_ID, privateKey: env.EB_PRIVATE_KEY }, headers)
-    } catch (e) {
-      return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
-    }
+    return answer(request, url.pathname, env, headers)
   },
 }

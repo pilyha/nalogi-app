@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { BankError, call, getBanks } from './erste'
+import { BankError, call, getBanks, subscribeBanks } from './erste'
 
 /*
  * Monobank through our Cloudflare Worker, which holds the personal token.
@@ -297,6 +297,7 @@ async function step(): Promise<boolean> {
   } catch (e) {
     // the token's minute was used elsewhere: the next try comes in a minute
     if (limited(e)) return true
+    if (!getBanks().settings) return false // signed out: the settings ask for the password
     setState({ error: `Операции Mono: ${text(e)}` })
     return false
   }
@@ -336,5 +337,15 @@ export async function initMono() {
     schedule()
   }
   document.addEventListener('visibilitychange', wake)
+  // signed in again: go on where it stopped
+  let signedIn = !!getBanks().settings
+  subscribeBanks(() => {
+    const now = !!getBanks().settings
+    const back = now && !signedIn
+    signedIn = now
+    if (!back) return
+    setState({ error: null })
+    void wake()
+  })
   await wake()
 }

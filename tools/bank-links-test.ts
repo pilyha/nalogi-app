@@ -1,7 +1,6 @@
 // Checks how bank accounts are tied to the app's accounts, outside the browser.
 // Usage: npx tsx tools/bank-links-test.ts
 import { reconcile, type BankLink } from '../src/banks/links'
-import { workerAddress } from '../src/banks/erste'
 import type { Account } from '../src/types'
 
 let failures = 0
@@ -31,9 +30,6 @@ same('two accounts with one name: no guess', reconcile(links, twins, bank(12.5))
 same('deleted account: nothing is written', reconcile(links, [cash], bank(12.5)), { links, changes: [] })
 same('rename is remembered', reconcile(links, [{ ...card, name: 'Карта Б' }], bank(10)).links[0].name, 'Карта Б')
 
-same('address without https://', workerAddress(' banks.example.workers.dev '), 'https://banks.example.workers.dev')
-same('address with https://', workerAddress('https://banks.example.workers.dev'), 'https://banks.example.workers.dev')
-same('empty address', workerAddress('  '), '')
 
 console.log(failures ? `${failures} failure(s)` : 'all bank link checks passed')
 process.exit(failures ? 1 : 0)
