@@ -72,6 +72,7 @@ export function normalize(raw: any): AppData {
       name: String(a.name ?? 'Счёт'),
       currency: ['UAH', 'USD', 'EUR', 'PLN'].includes(a.currency) ? a.currency : 'UAH',
       balance: Number(a.balance) || 0,
+      ...(a.kind === 'cash' || a.kind === 'crypto' ? { kind: a.kind } : {}),
     })),
     rates: raw.rates?.usd && raw.rates?.eur && raw.rates?.pln ? raw.rates : null,
   }

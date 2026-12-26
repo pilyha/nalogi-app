@@ -49,11 +49,16 @@ export interface YearData {
   monthEnd: (number | null)[]
 }
 
+/** Where the money is, for grouping on the Accounts tab. */
+export type AccountKind = 'bank' | 'cash' | 'crypto'
+
 export interface Account {
   id: string
   name: string
   currency: Currency
   balance: number
+  /** missing = 'bank', an ordinary account */
+  kind?: AccountKind
 }
 
 export interface Rates {

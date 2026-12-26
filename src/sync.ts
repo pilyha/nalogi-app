@@ -208,7 +208,7 @@ function fingerprint(d: AppData) {
       ...y,
       months: y.months.map((m) => ({ usd: m.usd, entries: m.entries.map((e) => [e.amount, e.note ?? '']) })),
     })),
-    accounts: d.accounts.map((a) => [a.name, a.currency, a.balance]),
+    accounts: d.accounts.map((a) => [a.name, a.currency, a.balance, a.kind ?? 'bank']),
   })
 }
 

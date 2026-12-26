@@ -312,6 +312,17 @@ function keepNotes(entries: IncomeEntry[], before: IncomeEntry[] | undefined): I
   return entries.every((e, i) => Math.abs(e.amount - before[i].amount) < 0.005) ? before : entries
 }
 
+/** The sheet doesn't show an account's kind: take it from the hidden copy, else from the app, by name and currency. */
+function keepKinds(accounts: Account[], ...known: (Account[] | undefined)[]): Account[] {
+  return accounts.map((a) => {
+    for (const list of known) {
+      const before = list?.find((b) => b.name === a.name && b.currency === a.currency)
+      if (before) return before.kind ? { ...a, kind: before.kind } : a
+    }
+    return a
+  })
+}
+
 /* ---------- entry point ---------- */
 
 /**
@@ -381,7 +392,7 @@ export async function readWorkbook(buf: ArrayBuffer, current?: AppData): Promise
     exportedAt: wb.modified instanceof Date ? wb.modified.toISOString() : undefined,
     lastBackupAt: current?.lastBackupAt,
     years,
-    accounts,
+    accounts: keepKinds(accounts, backup?.accounts, current?.accounts),
     rates: current?.rates ?? backup?.rates ?? fileRates,
   })
 }
