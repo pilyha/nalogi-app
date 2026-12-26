@@ -173,7 +173,7 @@ export function monoItems(saved: Pick<Saved, 'accounts' | 'jars'> | null): MonoI
     })),
     ...saved.jars.map((j) => ({
       hash: `mono:${j.id}`, id: j.id, currency: currency(j.currencyCode), jar: true,
-      label: `Банка «${j.title}»`, balance: j.balance / 100,
+      label: j.title || 'Банка', balance: j.balance / 100,
     })),
   ]
 }

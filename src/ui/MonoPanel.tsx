@@ -39,7 +39,7 @@ function MonoSheet({ item, onClose }: { item: MonoItem; onClose: () => void }) {
     <Sheet title={item.label} onClose={onClose}>
       <LinkSection account={item} />
       {item.jar ? (
-        <p className="muted small">Для банок приложение показывает только остаток.</p>
+        <p className="muted small">Банки в баланс не входят. Эту раньше связали со счётом: отвяжи её, а сам счёт удали из списка, если он не нужен.</p>
       ) : (
         <>
           <div className="btn-row">
@@ -76,6 +76,9 @@ export function MonoCard() {
 
   const items = monoItems(m.saved).map((item) => ({ item, linked: accounts.find((a) => a.id === links.find((l) => l.hash === item.hash)?.accountId) }))
   const used = items.filter(({ item, linked }) => linked || item.balance !== 0)
+  const shown = all ? items : used
+  // jars are only shown; one linked before that rule can still be opened to unlink it
+  const jars = shown.filter(({ item }) => item.jar)
   const opened = items.find(({ item }) => item.hash === open)?.item
 
   return (
@@ -84,7 +87,7 @@ export function MonoCard() {
         title="Mono"
         aside={<IconButton label="Обновить Mono" onClick={refreshMono}><span className={m.busy ? 'spin' : ''}>{Icons.refresh}</span></IconButton>}
       >
-        {(all ? items : used).map(({ item, linked }) => (
+        {shown.filter(({ item }) => !item.jar).map(({ item, linked }) => (
           <button type="button" key={item.hash} className="row tappable" onClick={() => setOpen(item.hash)}>
             <div className="row-main">
               <div className="row-title">{linked?.name ?? item.label}</div>
@@ -94,6 +97,23 @@ export function MonoCard() {
             {Icons.chevron}
           </button>
         ))}
+        {jars.length > 0 && <p className="label">Банки · в баланс не входят</p>}
+        {jars.map(({ item, linked }) => {
+          const row = (
+            <>
+              <div className="row-main">
+                <div className="row-title">{item.label}</div>
+                {linked && <div className="row-sub">учтена как «{linked.name}», нажми, чтобы отвязать</div>}
+              </div>
+              <div className="row-value">{amount(item.balance, item.currency)}</div>
+            </>
+          )
+          return linked ? (
+            <button type="button" key={item.hash} className="row tappable" onClick={() => setOpen(item.hash)}>{row}{Icons.chevron}</button>
+          ) : (
+            <div key={item.hash} className="row">{row}</div>
+          )
+        })}
         {used.length < items.length && (
           <button type="button" className="btn ghost" onClick={() => setAll(!all)}>
             {all ? 'Скрыть пустые' : `Показать пустые (${items.length - used.length})`}

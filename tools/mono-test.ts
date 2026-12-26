@@ -59,7 +59,7 @@ same('client-info works without Enable Banking set up', info.status, 200)
 same('client-info: only the fields the app needs', [Object.keys(info.body), Object.keys(info.body.accounts[0]), Object.keys(info.body.jars[0])],
   [['accounts', 'jars'], ['id', 'type', 'currencyCode', 'balance', 'creditLimit', 'iban', 'last4'], ['id', 'title', 'currencyCode', 'balance']])
 same('own money is without the credit limit', monoItems(info.body).map((i) => [i.hash, i.label, i.currency, i.balance, i.jar]),
-  [[`mono:${ACCOUNT}`, 'Чёрная ·7890', 'UAH', 5000, false], ['mono:jar1', 'Банка «Отпуск»', 'UAH', 250.5, true]])
+  [[`mono:${ACCOUNT}`, 'Чёрная ·7890', 'UAH', 5000, false], ['mono:jar1', 'Отпуск', 'UAH', 250.5, true]])
 
 const before = seen.length
 const refused = [
