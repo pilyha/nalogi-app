@@ -35,3 +35,6 @@ export const toInput = (n: number | null | undefined) =>
 export function dateTime(ms: number): string {
   return new Date(ms).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 }
+
+/** 0.015 -> "1,5" (as in "1,5%") */
+export const pct = (rate: number) => toInput(Math.round(rate * 10000) / 100)

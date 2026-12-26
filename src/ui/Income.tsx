@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { MONTHS, monthIncome, quarterCalc, uid, yearCalc } from '../calc'
-import { money, parseAmount, toInput, whole } from '../format'
+import { MONTHS, monthIncome, quarterCalc, shownTaxes, uid, yearCalc } from '../calc'
+import { money, parseAmount, pct, toInput, whole } from '../format'
 import { update, useData } from '../store'
 import { AmountField, Card, IconButton, Icons, Page, Sheet, YearPicker } from './common'
 
@@ -61,8 +61,9 @@ function MonthEditor({ year, month, onClose }: { year: number; month: number; on
 
       <div className="kv-list">
         <div className="kv strong"><span>Итого за месяц</span><span>{money(total)} ₴</span></div>
-        <div className="kv"><span>ЕН {Math.round(y.enRate * 1000) / 10}%</span><span>{money(total * y.enRate)} ₴</span></div>
-        {y.milRate > 0 && <div className="kv"><span>Военный сбор {Math.round(y.milRate * 1000) / 10}%</span><span>{money(total * y.milRate)} ₴</span></div>}
+        {shownTaxes(y).filter((t) => t.mode === 'percent' && Math.floor(month / 3) >= t.from).map((t) => (
+          <div className="kv" key={t.id}><span>{t.name} {pct(t.rate)}%</span><span>{money(total * t.rate)} ₴</span></div>
+        ))}
       </div>
     </Sheet>
   )

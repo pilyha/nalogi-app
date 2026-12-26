@@ -1,6 +1,7 @@
 // Checks the Excel import against real files, outside the browser.
 // Usage: npx tsx tools/import-test.ts <old Налоги.xlsx> <reference.json from import_xlsx.py> <out-dir>
 import { readFileSync, writeFileSync } from 'node:fs'
+import { yearCalc } from '../src/calc'
 import { buildWorkbook, loadExcelJS } from '../src/excel'
 import { readWorkbook } from '../src/excelImport'
 import { normalize } from '../src/store'
@@ -63,6 +64,59 @@ expect('edited: account balance', back.accounts[0].balance === 12345)
 expect('edited: new account', same(acc(back).at(-1), ['Новый счёт', 'EUR', 50]), JSON.stringify(acc(back).at(-1)))
 expect('unchanged month keeps its note', b26.months[4].entries[0].note === 'зарплата')
 expect('other years untouched', same(amounts({ ...back, years: { 2025: back.years[2025] } }), amounts({ ...ref, years: { 2025: ref.years[2025] } })))
+
+// 3. without the user's own taxes the year sheet keeps the layout of earlier versions
+const plain = (await (async () => {
+  const w = new ExcelJS.Workbook()
+  await w.xlsx.load(await buildWorkbook(ref))
+  return w
+})()).getWorksheet('2026')
+const heads = ['C1', 'D1', 'E1', 'G1', 'H1', 'I1', 'J1', 'K1', 'L1', 'D23', 'E23'].map((a) => plain.getCell(a).value)
+expect('layout: same columns as before', same(heads, ['Военный 1%', 'ЕН 5%', '$', 'Налоги', 'ЕН', 'ЕСВ', 'Военный', 'Итого', 'Оплачено', 'Налоги', 'Ушло ≈']), JSON.stringify(heads))
+
+// 4. the user's own taxes survive the book, with and without its hidden copy
+const withOwn = structuredClone(ref)
+const y = withOwn.years[2026]
+y.extra = [
+  { id: 'own1', name: 'Налог X', mode: 'percent', rate: 0.02, from: 1, amounts: [0, 0, 0, 0] },
+  { id: 'own2', name: 'Патент', mode: 'fixed', rate: 0, from: 0, amounts: [100, 200, 300, 400] },
+]
+y.paid.own1 = [false, true, false, false]
+y.paid.own2 = [true, false, true, false]
+y.paid.en = [true, false, false, false]
+y.paid.esv = [true, false, true, false]
+y.paid.mil = [true, false, false, false]
+y.paidMonth = [1, 2, 0, 1]
+const ownBook = await buildWorkbook(withOwn)
+writeFileSync(`${outDir}/own-taxes.xlsx`, Buffer.from(ownBook))
+const calcOf = (d: AppData) => yearCalc(d.years[2026]).quarters.map((c) => Math.round(c.total * 100))
+
+const viaBackup = (await readWorkbook(ownBook)).years[2026]
+expect('own taxes: back with ids', same(viaBackup.extra, y.extra), JSON.stringify(viaBackup.extra))
+expect('own taxes: paid flags', same(viaBackup.paid, y.paid), JSON.stringify(viaBackup.paid))
+expect('own taxes: month of payment', same(viaBackup.paidMonth, y.paidMonth))
+
+const wb4 = new ExcelJS.Workbook()
+await wb4.xlsx.load(ownBook)
+wb4.removeWorksheet(wb4.getWorksheet('_backup').id)
+const s26 = wb4.getWorksheet('2026')
+const row1 = Array.from({ length: 16 }, (_, i) => s26.getRow(1).getCell(i + 1).value)
+expect('own taxes: columns', same(row1.slice(0, 6), ['Месяц', 'Получено ₴', 'Военный 1%', 'ЕН 5%', 'Налог X 2%', '$']), JSON.stringify(row1))
+const fromExcel = await readWorkbook(await wb4.xlsx.writeBuffer())
+const e26 = fromExcel.years[2026]
+expect('own taxes from the sheets: names, modes, amounts',
+  same(e26.extra.map((t) => [t.name, t.mode, t.rate, t.from, t.amounts]), y.extra.map((t) => [t.name, t.mode, t.rate, t.from, t.amounts])),
+  JSON.stringify(e26.extra))
+expect('own taxes from the sheets: paid flags', same(e26.extra.map((t) => e26.paid[t.id]), [y.paid.own1, y.paid.own2]) && same(e26.paid.esv, y.paid.esv))
+expect('own taxes from the sheets: same totals', same(calcOf(fromExcel), calcOf(withOwn)), `${calcOf(fromExcel)} vs ${calcOf(withOwn)}`)
+const sum26 = wb4.getWorksheet('Сводка')
+const sRow = (sum26.getColumn(1).values as any[]).findIndex((v) => v === 2026)
+const sTotal = sum26.getCell(`H${sRow}`).value
+expect('summary: «Налоги всего» points at the year total', /'2026'!/.test(sTotal.formula) && Math.abs(sTotal.result - yearCalc(y).total) < 0.01, JSON.stringify(sTotal))
+
+// 5. the original file has no place for own taxes: importing it keeps the app's
+const oldAgain = (await readWorkbook(toBuf(readFileSync(oldXlsx)), withOwn)).years[2026]
+expect('old file keeps the app\'s own taxes', same(oldAgain.extra, y.extra) && same(oldAgain.paid.own2, y.paid.own2), JSON.stringify(oldAgain.extra.map((t) => t.name)))
 
 console.log(failures ? `${failures} failure(s)` : 'all import checks passed')
 process.exit(failures ? 1 : 0)

@@ -1,5 +1,5 @@
-import { MONTHS, TAX_KINDS, TAX_SHORT, newYear, uid } from './calc'
-import { BACKUP_MARK, BACKUP_SHEET, loadExcelJS } from './excel'
+import { MONTHS, newYear, quarterCalc, uid } from './calc'
+import { BACKUP_MARK, BACKUP_SHEET, colName, loadExcelJS } from './excel'
 import { parseAmount } from './format'
 import { normalize } from './store'
 import type { Account, AppData, Currency, IncomeEntry, Rates, TaxKind, YearData } from './types'
@@ -117,36 +117,117 @@ function isYearSheet(ws: Sheet) {
   return /^\d{4}$/.test(ws.name) && /^(месяц|month)$/i.test(text(ws.getCell('A1').value)) && monthFromLabel(text(ws.getCell('A2').value)) === 0
 }
 
-function parsePaid(s: string): Record<TaxKind, boolean> {
-  const t = s.toLowerCase()
-  if (t === 'да') return { en: true, esv: true, mil: true }
-  const all = { en: false, esv: false, mil: false }
-  if (t.startsWith('частично')) for (const k of TAX_KINDS) all[k] = t.includes(TAX_SHORT[k].toLowerCase())
-  return all
+/** «ЕН», «5% ЕН», «Единый налог» -> en; «Военный», «ВС» -> mil; «ЕСВ» -> esv; anything else is the user's own tax. */
+function standardId(name: string): TaxKind | null {
+  const s = name.trim().toLowerCase()
+  if (/^(ен|единый)/.test(s)) return 'en'
+  if (/^есв/.test(s)) return 'esv'
+  if (/^(вс|воен)/.test(s)) return 'mil'
+  return null
 }
 
-function parseYearSheet(ws: Sheet): ParsedYear {
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Header of a per-month tax column: «1% Военный», «ЕН 5%», «Налог 2,5%», or just 0.05 in the oldest sheets. */
+function percentHeader(v: any): { name: string; rate: number } | null {
+  if (typeof v === 'number') return v > 0 && v < 1 ? { name: 'ЕН', rate: v } : null
+  const s = text(v)
+  const rate = pct(s)
+  if (rate == null) return null
+  return { name: s.replace(/\d+(?:[.,]\d+)?\s*%/, '').trim() || 'ЕН', rate }
+}
+
+/*
+ * The columns are found by their headers, so the original file (2022–2024: C = ЕН rate, D = $;
+ * 2025+: C = военный, D = ЕН, E = $), books exported by any version of the app, and books with
+ * the user's own taxes all read the same way.  The quarter table starts at the column whose
+ * second row says «1 квартал»; its tax columns run up to «Итого».
+ */
+function parseYearSheet(ws: Sheet, prior?: YearData): ParsedYear {
   const cell = (a: string) => ws.getCell(a).value
-  const yearNum = Number(ws.name)
-  const y = newYear(yearNum)
-  const c1 = cell('C1')
-  // 2025+ sheets and the app's export: C = военный, D = ЕН, E = $; 2022–2024: C = ЕН, D = $
-  const newLayout = /воен/i.test(text(c1))
-  y.enRate = newLayout ? pct(text(cell('D1'))) ?? 0.05 : typeof c1 === 'number' ? c1 : pct(text(c1)) ?? 0.05
-  y.milRate = newLayout ? pct(text(cell('C1'))) ?? 0.01 : 0
-  const usdCol = newLayout ? 'E' : 'D'
+  const y = newYear(Number(ws.name))
+  const lastCol = Math.min(Math.max(ws.columnCount || 0, 12), 40)
+  const head = (c: number) => cell(`${colName(c)}1`)
+
+  let label = 0
+  for (let c = 3; c <= lastCol && !label; c++) if (/^1\s*квартал/i.test(text(cell(`${colName(c)}2`)))) label = c
+  const end = label || lastCol + 1
+  let usdCol = 0
+  const monthly: { name: string; rate: number; col: number }[] = []
+  for (let c = 3; c < end; c++) {
+    if (text(head(c)) === '$') {
+      if (!usdCol) usdCol = c
+      continue
+    }
+    const h = percentHeader(head(c))
+    if (h) monthly.push({ ...h, col: c })
+  }
+
+  // the quarter table: one column per tax up to «Итого», then «Оплачено» somewhere after
+  const summary: { name: string; col: number }[] = []
+  let paidCol = 0
+  if (label) {
+    let c = label + 1
+    for (; c <= lastCol; c++) {
+      const h = text(head(c))
+      if (!h || /^итого/i.test(h)) break
+      summary.push({ name: h, col: c })
+    }
+    for (; c <= lastCol && !paidCol; c++) if (/оплач/i.test(text(head(c)))) paidCol = c
+  }
+
+  const findMonthly = (name: string) => {
+    const id = standardId(name)
+    return monthly.find((m) => (id ? standardId(m.name) === id : sameName(m.name, name)))
+  }
+  y.enRate = findMonthly('ЕН')?.rate ?? 0.05
+  y.milRate = findMonthly('Военный')?.rate ?? 0
+  const esv = summary.find((s) => standardId(s.name) === 'esv')
+  y.esv = [2, 3, 4, 5].map((r) => (esv ? num(cell(`${colName(esv.col)}${r}`)) ?? 0 : 0))
+
+  // the user's own taxes: percent ones have a per-month column, fixed ones only quarter amounts
+  const own = [
+    ...summary.filter((s) => !standardId(s.name)).map((s) => s.name),
+    ...monthly.filter((m) => !standardId(m.name) && !summary.some((s) => sameName(s.name, m.name))).map((m) => m.name),
+  ]
+  y.extra = own.map((name) => {
+    const m = findMonthly(name)
+    const col = summary.find((s) => sameName(s.name, name))?.col
+    // a tax that starts mid-year has empty month cells before its first quarter
+    const first = m ? MONTHS.findIndex((_, i) => cell(`${colName(m.col)}${i + 2}`) != null) : -1
+    return {
+      id: prior?.extra.find((t) => sameName(t.name, name))?.id ?? uid(),
+      name,
+      mode: m ? 'percent' : 'fixed',
+      rate: m?.rate ?? 0,
+      from: first > 0 ? Math.floor(first / 3) : 0,
+      amounts: [2, 3, 4, 5].map((r) => (!m && col ? num(cell(`${colName(col)}${r}`)) ?? 0 : 0)),
+    }
+  })
+  for (const t of y.extra) y.paid[t.id] = [false, false, false, false]
 
   y.months = y.months.map((_, m) => ({
     entries: payments(cell(`B${m + 2}`)).map((amount) => ({ id: uid(), amount })),
-    usd: num(cell(`${usdCol}${m + 2}`)),
+    usd: usdCol ? num(cell(`${colName(usdCol)}${m + 2}`)) : null,
   }))
-  y.esv = [2, 3, 4, 5].map((r) => num(cell(`I${r}`)) ?? 0)
 
-  const hasPaid = /оплач/i.test(text(cell('L1')))
+  // «да», «нет» or «частично: ЕСВ, ВС» — about the taxes the quarter has; a tax with nothing
+  // to pay that quarter keeps its previous mark
+  const hasPaid = paidCol > 0
   if (hasPaid) {
+    const ids = ['en', 'esv', 'mil', ...y.extra.map((t) => t.id)]
     for (let q = 0; q < 4; q++) {
-      const p = parsePaid(text(cell(`L${q + 2}`)))
-      for (const k of TAX_KINDS) y.paid[k][q] = p[k]
+      const c = quarterCalc(y, q)
+      const s = text(cell(`${colName(paidCol)}${q + 2}`)).toLowerCase()
+      const listed = s.startsWith('частично') ? s.replace(/^частично\s*:?/, '').split(',').map((x) => x.trim()).filter(Boolean) : []
+      for (const id of ids) {
+        if (!(c.byTax[id] > 0.005)) {
+          y.paid[id][q] = Boolean(prior?.paid[id]?.[q])
+          continue
+        }
+        const extraTax = y.extra.find((t) => t.id === id)
+        y.paid[id][q] = s === 'да' || listed.some((n) => (extraTax ? sameName(n, extraTax.name) : standardId(n) === id))
+      }
     }
   }
 
@@ -247,7 +328,9 @@ export async function readWorkbook(buf: ArrayBuffer, current?: AppData): Promise
     throw new Error(`В файле нет листов-годов (например «2026» со столбцами «${MONTHS[0]}…» в A). Нужна книга из приложения или старый «Налоги.xlsx».`)
   }
   const backup = readBackup(wb)
-  const parsed = sheets.map(parseYearSheet).sort((a, b) => a.year.year - b.year.year)
+  // what the app knew about a year before: the book's hidden copy, else the current data
+  const priorOf = (year: number) => backup?.years[year] ?? current?.years[year]
+  const parsed = sheets.map((ws) => parseYearSheet(ws, priorOf(Number(ws.name)))).sort((a, b) => a.year.year - b.year.year)
 
   const years: Record<string, YearData> = {}
   for (const p of parsed) years[p.year.year] = p.year
@@ -264,15 +347,19 @@ export async function readWorkbook(buf: ArrayBuffer, current?: AppData): Promise
   const nowQ = now.getFullYear() * 4 + Math.floor(now.getMonth() / 3)
   for (const p of parsed) {
     const y = p.year
-    const prior = backup?.years[y.year] ?? current?.years[y.year]
+    const prior = priorOf(y.year)
     y.months = y.months.map((m, i) => ({ ...m, entries: keepNotes(m.entries, backup?.years[y.year]?.months[i].entries) }))
     if (!p.hasPaid) {
-      // the old file has no paid marks: keep the app's, otherwise assume everything
-      // before the last finished quarter is paid
-      for (const k of TAX_KINDS) {
-        y.paid[k] = prior ? [...prior.paid[k]] : [0, 1, 2, 3].map((q) => y.year * 4 + q < nowQ - 1)
+      // the old file has no place for the app's own taxes: keep them
+      if (!y.extra.length && prior?.extra.length) y.extra = prior.extra.map((t) => ({ ...t, amounts: [...t.amounts] }))
+      // nor paid marks: keep the app's, otherwise assume everything before the last finished quarter is paid
+      for (const id of ['en', 'esv', 'mil', ...y.extra.map((t) => t.id)]) {
+        const before = prior?.paid[id]
+        y.paid[id] = before ? [...before] : [0, 1, 2, 3].map((q) => y.year * 4 + q < nowQ - 1)
       }
     }
+    // Excel doesn't show the month the taxes were paid in
+    if (prior) y.paidMonth = [...prior.paidMonth]
   }
 
   const accountsSheet = wb.getWorksheet('Счета')

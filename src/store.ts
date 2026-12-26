@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { newYear } from './calc'
-import type { AppData, YearData } from './types'
+import type { AppData, ExtraTax, YearData } from './types'
 
 export const KEY = 'nalogi-data-v1'
 
@@ -18,11 +18,21 @@ export function normalize(raw: any): AppData {
   for (const [key, y] of Object.entries<any>(raw.years)) {
     const base = newYear(Number(key))
     const flags = (xs: any) => [0, 1, 2, 3].map((i) => Boolean(xs?.[i]))
+    const quarters = (xs: any) => [0, 1, 2, 3].map((i) => Number(xs?.[i] ?? 0) || 0)
+    const extra: ExtraTax[] = (Array.isArray(y.extra) ? y.extra : []).map((t: any, i: number) => ({
+      id: String(t?.id ?? `x${key}-${i}`),
+      name: String(t?.name ?? '').trim() || 'Налог',
+      mode: t?.mode === 'fixed' ? 'fixed' : 'percent',
+      rate: Number(t?.rate) || 0,
+      from: [0, 1, 2, 3].includes(t?.from) ? t.from : 0,
+      amounts: quarters(t?.amounts),
+    }))
     years[key] = {
       year: Number(key),
       enRate: Number(y.enRate ?? base.enRate),
       milRate: Number(y.milRate ?? base.milRate),
-      esv: [0, 1, 2, 3].map((i) => Number(y.esv?.[i] ?? 0)),
+      esv: quarters(y.esv),
+      extra,
       months: base.months.map((m, i) => {
         const src = y.months?.[i]
         if (!src) return m
@@ -35,7 +45,16 @@ export function normalize(raw: any): AppData {
           usd: src.usd == null ? null : Number(src.usd),
         }
       }),
-      paid: { en: flags(y.paid?.en), esv: flags(y.paid?.esv), mil: flags(y.paid?.mil) },
+      paid: {
+        en: flags(y.paid?.en),
+        esv: flags(y.paid?.esv),
+        mil: flags(y.paid?.mil),
+        ...Object.fromEntries(extra.map((t) => [t.id, flags(y.paid?.[t.id])])),
+      },
+      paidMonth: [0, 1, 2, 3].map((i) => {
+        const m = Number(y.paidMonth?.[i])
+        return Number.isInteger(m) && m >= 0 && m <= 12 ? m : 1
+      }),
       monthEnd: base.monthEnd.map((_, i) => (y.monthEnd?.[i] == null ? null : Number(y.monthEnd[i]))),
     }
   }

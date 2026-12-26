@@ -14,6 +14,19 @@ export interface MonthData {
 
 export type TaxKind = 'en' | 'esv' | 'mil'
 
+/** A tax the user added: a share of each month's income, or a fixed amount per quarter. */
+export interface ExtraTax {
+  id: string
+  name: string
+  mode: 'percent' | 'fixed'
+  /** percent mode, 0.02 = 2% */
+  rate: number
+  /** percent mode: the first quarter (0..3) it applies to — a tax can start mid-year */
+  from: number
+  /** fixed mode, ₴ per quarter */
+  amounts: number[]
+}
+
 export interface YearData {
   year: number
   /** единый налог, 0.05 = 5% */
@@ -22,8 +35,16 @@ export interface YearData {
   milRate: number
   /** ЕСВ per quarter, fixed amounts */
   esv: number[]
+  /** taxes added by the user, after the three standard ones */
+  extra: ExtraTax[]
   months: MonthData[]
-  paid: Record<TaxKind, boolean[]>
+  /** per tax id (en, esv, mil or an extra tax's id), per quarter */
+  paid: Record<TaxKind, boolean[]> & Record<string, boolean[]>
+  /**
+   * when the quarter's paid taxes left the accounts, in months after the quarter's last month
+   * (0 = its last month, 1 = the month after); missing = 1
+   */
+  paidMonth: number[]
   /** total money left at the end of each month, ₴ */
   monthEnd: (number | null)[]
 }

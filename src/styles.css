@@ -91,6 +91,13 @@ h1, h2, h3, h4, p { margin: 0; }
 .row-value.neg { color: var(--red); }
 .row-value.paid { color: var(--text2); text-decoration: line-through; text-decoration-color: var(--text3); }
 .quarter-income { margin: -4px 0 4px; }
+.row-edit { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; min-height: 32px; }
+.row-edit:active { opacity: 0.55; }
+.paid-month { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 8px; }
+.paid-month select {
+  font: inherit; font-size: 16px; color: var(--accent); background: var(--fill);
+  border: 0; border-radius: 8px; padding: 6px 10px;
+}
 
 .pill { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 99px; background: var(--fill); color: var(--text2); white-space: nowrap; }
 .pill.good { color: var(--green); }
@@ -205,8 +212,9 @@ h1, h2, h3, h4, p { margin: 0; }
 .field input, .note {
   width: 100%; min-height: 46px; padding: 10px 12px; border-radius: 10px; border: 0; background: var(--card); outline: none;
 }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text2); }
+/* minmax(0, …): the inputs' natural width must not push the second column off the screen */
+.form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text2); min-width: 0; }
 
 .amount-field {
   display: flex; align-items: center; background: var(--card); border-radius: 10px; min-height: 46px; padding: 0 12px;
@@ -219,6 +227,10 @@ h1, h2, h3, h4, p { margin: 0; }
 
 .entry { display: grid; grid-template-columns: 1.15fr 1fr 40px; gap: 8px; align-items: center; margin-bottom: 8px; }
 .entry > * { min-width: 0; }
+
+.extra-tax { margin-top: 18px; padding-top: 14px; border-top: 0.5px solid var(--sep); display: flex; flex-direction: column; gap: 10px; }
+.extra-tax .field { margin-top: 0; }
+.extra-tax-head { display: flex; gap: 8px; align-items: center; }
 
 .segmented { display: flex; background: var(--fill); border-radius: 10px; padding: 2px; }
 .segmented button { flex: 1; padding: 8px 4px; border-radius: 8px; font-size: 14px; font-weight: 500; }

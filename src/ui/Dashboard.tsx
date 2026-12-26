@@ -1,4 +1,4 @@
-import { TAX_KINDS, TAX_SHORT, accountsTotal, monthEndRows, unpaidTaxes, yearCalc, type UnpaidItem } from '../calc'
+import { accountsTotal, monthEndRows, shownTaxes, unpaidTaxes, yearCalc, type UnpaidItem } from '../calc'
 import { dateTime, money, whole } from '../format'
 import { isEmpty, useData } from '../store'
 import { BalanceChart } from './BalanceChart'
@@ -84,11 +84,7 @@ export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void;
                 <div className="row-title">
                   {q + 1} квартал {y} {current && <span className="pill">идёт</span>}
                 </div>
-                <div className="row-sub">
-                  {TAX_KINDS.filter((k) => items.some((u) => u.kind === k))
-                    .map((k) => `${TAX_SHORT[k]} ${money(items.find((u) => u.kind === k)!.amount).replace(/s/g, ' ')}`)
-                    .join(' · ')}
-                </div>
+                <div className="row-sub">{items.map((u) => `${u.short} ${money(u.amount)}`).join(' · ')}</div>
               </div>
               <div className="row-value">{money(s)} ₴</div>
               {Icons.chevron}
@@ -101,9 +97,9 @@ export function Dashboard({ openSettings, goTaxes }: { openSettings: () => void;
         <Card title={`${year} год`}>
           <div className="kv-list">
             <div className="kv"><span>Доход</span><span>{money(yc.income)} ₴{yc.usd ? ` · $${whole(yc.usd)}` : ''}</span></div>
-            <div className="kv"><span>Единый налог</span><span>{money(yc.en)} ₴</span></div>
-            <div className="kv"><span>ЕСВ</span><span>{money(yc.esv)} ₴</span></div>
-            {yc.mil > 0 && <div className="kv"><span>Военный сбор</span><span>{money(yc.mil)} ₴</span></div>}
+            {shownTaxes(yd).map((t) => (
+              <div className="kv" key={t.id}><span>{t.name}</span><span>{money(yc.byTax[t.id])} ₴</span></div>
+            ))}
             <div className="kv strong"><span>Налоги за год</span><span>{money(yc.total)} ₴</span></div>
           </div>
         </Card>

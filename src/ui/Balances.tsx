@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MONTHS, MONTHS_GEN, accountsTotal, ensureYear, monthEndRows } from '../calc'
+import { MONTHS, MONTHS_GEN, accountsTotal, ensureYear, monthEndRows, type MonthEndRow } from '../calc'
 import { parseAmount, signed, toInput, whole } from '../format'
 import { update, useData } from '../store'
 import { BalanceChart } from './BalanceChart'
@@ -12,7 +12,22 @@ function recordTarget(now = new Date()) {
   return { year: d.getFullYear(), month: d.getMonth() }
 }
 
-function BalanceEditor({ year, month, onClose }: { year: number; month: number; onClose: () => void }) {
+/** How «Ушло» was worked out for one month. */
+function SpentBreakdown({ row }: { row: MonthEndRow }) {
+  if (row.spent == null || row.change == null) return null
+  const prev = row.balance - row.change
+  return (
+    <div className="kv-list">
+      <div className="kv"><span>Остаток прошлого месяца</span><span>{whole(prev)} ₴</span></div>
+      <div className="kv"><span>+ доход за месяц</span><span>{whole(row.income)} ₴</span></div>
+      {row.taxes > 0 && <div className="kv"><span>− налоги, оплаченные в этом месяце</span><span>{whole(row.taxes)} ₴</span></div>}
+      <div className="kv"><span>− остаток на конец месяца</span><span>{whole(row.balance)} ₴</span></div>
+      <div className="kv strong"><span>Ушло ≈</span><span>{whole(row.spent)} ₴</span></div>
+    </div>
+  )
+}
+
+function BalanceEditor({ year, month, row, onClose }: { year: number; month: number; row?: MonthEndRow; onClose: () => void }) {
   const data = useData()
   const current = data.years[year].monthEnd[month]
   const [value, setValue] = useState(toInput(current))
@@ -27,6 +42,7 @@ function BalanceEditor({ year, month, onClose }: { year: number; month: number; 
     <Sheet title={`Конец ${MONTHS_GEN[month]} ${year}`} onClose={onClose} onSave={save} saveLabel="Сохранить" saveDisabled={v != null && Number.isNaN(v)}>
       <p className="label">Сколько денег осталось на конец месяца, ₴</p>
       <AmountField value={value} onChange={setValue} allowNegative invalid={v != null && Number.isNaN(v)} suffix="₴" />
+      {row && <SpentBreakdown row={row} />}
       {current != null && (
         <ConfirmButton
           label="Стереть запись"
@@ -91,9 +107,12 @@ export function Balances({ year, setYear }: { year: number; setYear: (y: number)
             </button>
           )
         })}
-        <p className="muted small">«Ушло» ≈ остаток прошлого месяца + доход месяца − остаток этого месяца (вместе с налогами).</p>
+        <p className="muted small">
+          «Ушло» ≈ остаток прошлого месяца + доход − остаток этого месяца, без налогов: оплаченные налоги квартала
+          вычитаются в месяце оплаты (по умолчанию — первый месяц после квартала, меняется в «Налогах»).
+        </p>
       </Card>
-      {editing != null && <BalanceEditor year={year} month={editing} onClose={() => setEditing(null)} />}
+      {editing != null && <BalanceEditor year={year} month={editing} row={byMonth.get(editing)} onClose={() => setEditing(null)} />}
     </Page>
   )
 }
