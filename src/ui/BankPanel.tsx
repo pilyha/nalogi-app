@@ -1,9 +1,13 @@
 import { useMemo, useState } from 'react'
 import {
   accountLabel, accountMonths, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, saveSettings,
-  sessionExpired, startLogin, useBanks, type ErsteAccount, type ErsteSession,
+  sessionExpired, startLogin, useBanks, workerAddress, type ErsteAccount, type ErsteSession,
 } from '../banks/erste'
-import { dateTime, money } from '../format'
+import { link, unlink, useLinks } from '../banks/links'
+import { uid } from '../calc'
+import { dateTime, money, withCur } from '../format'
+import { update, useData } from '../store'
+import type { Account, Currency } from '../types'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
 const CURRENCY_SIGN: Record<string, string> = { PLN: 'zł', EUR: '€', USD: '$', UAH: '₴' }
@@ -21,7 +25,11 @@ const monthTitle = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleD
 function WorkerForm() {
   const [url, setUrl] = useState('')
   const [secret, setSecret] = useState('')
-  const valid = /^https?:[/][/]./.test(url.trim()) && secret.trim().length >= 16
+  const problem = !/^https?:[/][/][^/ ]+[.:][^/ ]+/i.test(workerAddress(url))
+    ? 'Впиши адрес Worker, например nalogi-banks.имя.workers.dev'
+    : secret.trim().length < 16
+      ? `Впиши секрет целиком${secret.trim() ? `: сейчас символов ${secret.trim().length}, нужно не меньше 16` : ''}`
+      : null
   return (
     <>
       <p className="small">
@@ -36,9 +44,10 @@ function WorkerForm() {
         Секрет Worker (APP_SECRET)
         <input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" autoCapitalize="off" spellCheck={false} />
       </label>
-      <button type="button" className="btn primary" disabled={!valid} onClick={() => saveSettings({ workerUrl: url, secret })}>
+      <button type="button" className="btn primary" disabled={problem !== null} onClick={() => saveSettings({ workerUrl: url, secret })}>
         Сохранить
       </button>
+      {problem && <p className="muted small">{problem}</p>}
     </>
   )
 }
@@ -113,6 +122,50 @@ export function BankSettings() {
 
 /* ---------- accounts tab ---------- */
 
+/** Ties the bank account to an account of the app, so its money is in the totals once. */
+function LinkSection({ account }: { account: ErsteAccount }) {
+  const { accounts } = useData()
+  const links = useLinks()
+  const balance = useBanks().data[account.hash]?.balance
+  const current = accounts.find((a) => a.id === links.find((l) => l.hash === account.hash)?.accountId)
+
+  if (current) {
+    return (
+      <>
+        <p className="muted small">В итоге учтён как «{current.name}», остаток обновляется из банка.</p>
+        <ConfirmButton label={`Отвязать от «${current.name}»`} confirmLabel="Отвязать? Последний остаток сохранится. Нажми ещё раз" onConfirm={() => unlink(account.hash)} />
+      </>
+    )
+  }
+  if (!(account.currency in CURRENCY_SIGN)) return <p className="muted small">Валюту {account.currency} приложение пока не умеет считать в итоге.</p>
+
+  const candidates = accounts.filter((a) => a.currency === account.currency && !links.some((l) => l.accountId === a.id))
+  const addNew = () => {
+    const created: Account = { id: uid(), name: accountLabel(account), currency: account.currency as Currency, balance: balance?.amount ?? 0 }
+    update((d) => {
+      d.accounts.push(created)
+    })
+    link(account, created)
+  }
+  return (
+    <>
+      <p className="label">Не учтён в итоге</p>
+      <p className="small">
+        Если этот счёт уже есть в списке, выбери его: остаток заменится банковским и деньги не посчитаются дважды.
+      </p>
+      {candidates.map((a) => (
+        <ConfirmButton
+          key={a.id}
+          label={`Это «${a.name}» · ${withCur(a.balance, a.currency)}`}
+          confirmLabel={`Заменить остаток «${a.name}» банковским? Нажми ещё раз`}
+          onConfirm={() => link(account, a)}
+        />
+      ))}
+      <button type="button" className="btn" onClick={addNew}>Добавить как новый счёт</button>
+    </>
+  )
+}
+
 function AccountSheet({ session, account, onClose }: { session: ErsteSession; account: ErsteAccount; onClose: () => void }) {
   const s = useBanks()
   const data = s.data[account.hash]
@@ -124,6 +177,7 @@ function AccountSheet({ session, account, onClose }: { session: ErsteSession; ac
 
   return (
     <Sheet title={accountLabel(account)} onClose={onClose}>
+      <LinkSection account={account} />
       <div className="btn-row">
         <button type="button" className="btn ghost" aria-label="Предыдущий месяц" disabled={i < 0 || i >= months.length - 1} onClick={() => setMonth(months[i + 1])}>‹</button>
         <p className="label center">{monthTitle(month)}</p>
@@ -156,6 +210,8 @@ function AccountSheet({ session, account, onClose }: { session: ErsteSession; ac
 
 export function BankCard() {
   const s = useBanks()
+  const { accounts } = useData()
+  const links = useLinks()
   const [open, setOpen] = useState<ErsteAccount | null>(null)
   if (!s.settings || !s.session) return null
   const expired = sessionExpired(s.session)
@@ -172,11 +228,15 @@ export function BankCard() {
       >
         {s.session.accounts.map((a) => {
           const d = s.data[a.hash]
+          const linked = accounts.find((x) => x.id === links.find((l) => l.hash === a.hash)?.accountId)
           return (
             <button type="button" key={a.hash} className="row tappable" onClick={() => setOpen(a)}>
               <div className="row-main">
-                <div className="row-title">{accountLabel(a)}</div>
-                <div className="row-sub">{d?.fetchedAt ? `обновлено ${dateTime(d.fetchedAt)}` : 'ещё не скачано'}</div>
+                <div className="row-title">{linked?.name ?? accountLabel(a)}</div>
+                <div className="row-sub">
+                  {d?.fetchedAt ? `обновлено ${dateTime(d.fetchedAt)}` : 'ещё не скачано'}
+                  {linked ? '' : ' · не учтён в итоге'}
+                </div>
               </div>
               <div className={`row-value ${d?.balance && d.balance.amount < 0 ? 'neg' : ''}`}>
                 {d?.balance ? amount(d.balance.amount, d.balance.currency || a.currency) : '—'}

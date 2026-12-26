@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useBanks } from '../banks/erste'
+import { bankAccounts, useLinks } from '../banks/links'
 import { accountUAH, accountsTotal, uid } from '../calc'
 import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
 import { update, useData } from '../store'
@@ -52,6 +54,22 @@ export function Accounts() {
   const { refresh, loading } = useRates()
   const [editing, setEditing] = useState<Account | 'new' | null>(null)
   const total = accountsTotal(data.accounts, data.rates)
+  const inBank = new Set(bankAccounts(useBanks()).map((a) => a.hash))
+  const linkedIds = new Set(useLinks().filter((l) => inBank.has(l.hash)).map((l) => l.accountId))
+  // linked accounts are listed once, in the bank's own card
+  const manual = data.accounts.filter((a) => !linkedIds.has(a.id))
+  const debts = manual.filter((a) => a.balance < 0)
+  const row = (a: Account) => (
+    <button type="button" key={a.id} className="row tappable" onClick={() => setEditing(a)}>
+      <span className="cur-badge">{SYMBOL[a.currency]}</span>
+      <div className="row-main"><div className="row-title">{a.name}</div></div>
+      <div className={`row-value ${a.balance < 0 ? 'neg' : ''}`}>
+        {withCur(a.balance, a.currency)}
+        {a.currency !== 'UAH' && a.balance !== 0 && <div className="row-sub">≈ {whole(accountUAH(a, data.rates))} ₴</div>}
+      </div>
+      {Icons.chevron}
+    </button>
+  )
 
   return (
     <Page title="Счета" action={<IconButton label="Добавить счёт" onClick={() => setEditing('new')}>{Icons.plus}</IconButton>}>
@@ -60,21 +78,14 @@ export function Accounts() {
         <div className="muted">≈ ${money(total.usd)} · ≈ €{money(total.eur)}</div>
         {!data.rates && <p className="muted small">Нет курса — валютные счета пока не учитываются.</p>}
       </Card>
-      <Card>
-        {data.accounts.length === 0 && <p className="muted small">Счетов пока нет. Нажми +, чтобы добавить.</p>}
-        {data.accounts.map((a) => (
-          <button type="button" key={a.id} className="row tappable" onClick={() => setEditing(a)}>
-            <span className="cur-badge">{SYMBOL[a.currency]}</span>
-            <div className="row-main"><div className="row-title">{a.name}</div></div>
-            <div className={`row-value ${a.balance < 0 ? 'neg' : ''}`}>
-              {withCur(a.balance, a.currency)}
-              {a.currency !== 'UAH' && a.balance !== 0 && <div className="row-sub">≈ {whole(accountUAH(a, data.rates))} ₴</div>}
-            </div>
-            {Icons.chevron}
-          </button>
-        ))}
-      </Card>
       <BankCard />
+      {(data.accounts.length === 0 || manual.length > debts.length) && (
+        <Card title={linkedIds.size || debts.length ? 'Остальные счета' : undefined}>
+          {data.accounts.length === 0 && <p className="muted small">Счетов пока нет. Нажми +, чтобы добавить.</p>}
+          {manual.filter((a) => a.balance >= 0).map(row)}
+        </Card>
+      )}
+      {debts.length > 0 && <Card title="Долги">{debts.map(row)}</Card>}
       <p className="muted small center">Валюта пересчитывается по курсу покупки Монобанка, итог в $ и € — по курсу продажи.</p>
       {editing && <AccountEditor account={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </Page>

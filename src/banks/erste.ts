@@ -183,12 +183,13 @@ function setState(patch: Partial<BanksState>) {
   listeners.forEach((l) => l())
 }
 
-const subscribe = (l: () => void) => {
+export const subscribeBanks = (l: () => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
 }
 
-export const useBanks = () => useSyncExternalStore(subscribe, () => state)
+export const getBanks = () => state
+export const useBanks = () => useSyncExternalStore(subscribeBanks, () => state)
 
 async function saveAccount(data: AccountData) {
   setState({ data: { ...state.data, [data.hash]: data } })
@@ -255,8 +256,14 @@ async function run(busy: 'login' | 'refresh', task: () => Promise<void>) {
 
 /* ---------- settings ---------- */
 
+/** The Worker address as typed, with https:// added when it is missing. */
+export function workerAddress(typed: string): string {
+  const s = typed.trim()
+  return !s || /^https?:[/][/]/i.test(s) ? s : `https://${s}`
+}
+
 export function saveSettings(settings: BankSettings) {
-  const next = { ...settings, workerUrl: settings.workerUrl.trim(), secret: settings.secret.trim() }
+  const next = { ...settings, workerUrl: workerAddress(settings.workerUrl), secret: settings.secret.trim() }
   write(SETTINGS_KEY, next)
   setState({ settings: next, error: null })
 }
