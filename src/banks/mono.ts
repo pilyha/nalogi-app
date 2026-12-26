@@ -236,11 +236,11 @@ const limited = (e: unknown) => e instanceof BankError && e.code === 'MONO_RATE_
 
 /* ---------- loading ---------- */
 
-/** Balances of everything; false when Monobank asked to wait. */
-async function loadInfo(): Promise<boolean> {
+/** Balances of everything; false when it failed.  A new token is saved in the Worker on the way. */
+async function loadInfo(token?: string): Promise<boolean> {
   setState({ busy: true, error: null })
   try {
-    const info = await call<{ accounts: MonoAccount[]; jars: MonoJar[] }>('/mono/client-info')
+    const info = await call<{ accounts: MonoAccount[]; jars: MonoJar[] }>(token ? '/keys/mono' : '/mono/client-info', token ? { token } : undefined)
     const saved = { ...info, at: Date.now() }
     write(STATE_KEY, saved)
     setState({ saved })
@@ -298,8 +298,12 @@ async function step(): Promise<boolean> {
 
 /* ---------- what the UI calls ---------- */
 
-export async function connectMono() {
-  if (!state.busy && (await loadInfo())) schedule()
+/** Connects Monobank on this device, with a new token or the one the Worker has; returns what went wrong, or null. */
+export async function connectMono(token?: string): Promise<string | null> {
+  if (state.busy) return 'Mono сейчас обновляется: попробуй через минуту'
+  if (!(await loadInfo(token))) return state.error
+  schedule()
+  return null
 }
 
 export async function refreshMono() {

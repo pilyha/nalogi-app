@@ -339,7 +339,7 @@ export async function resolveConflict(keep: 'local' | 'remote') {
 /** Saves the settings after checking the repo is reachable and private, then syncs. */
 export async function connect(cfg: SyncConfig) {
   const clean = { repo: cfg.repo.trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$/, ''), token: cfg.token.trim(), password: cfg.password }
-  if (!/^[\w.-]+\/[\w.-]+$/.test(clean.repo)) throw new SyncError('Репозиторий в виде owner/name, например pilyha/nalogi-data')
+  if (!/^[\w.-]+\/[\w.-]+$/.test(clean.repo)) throw new SyncError('Репозиторий в виде owner/name, например ivan/nalogi-data')
   if (clean.password.length < 8) throw new SyncError('Пароль шифрования — минимум 8 символов')
   await checkRepo(clean)
   // a wrong password should fail here, in the form, not later as a sync error

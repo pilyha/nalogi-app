@@ -5,26 +5,22 @@
  * private key must not live in the page, so the app calls this Worker instead.
  * The Worker holds the key, signs each request and passes on only what the app
  * needs to read accounts: no payments, nothing else.  Monobank's personal token
- * is kept here too (src/mono.ts), so no device has to store it.
- *
- * Secrets (wrangler secret put): EB_APP_ID, EB_PRIVATE_KEY, APP_SECRET, MONO_TOKEN.
+ * is kept here too (src/mono.ts), so no device has to store it.  The bank keys
+ * are typed into the app (src/keys.ts) or set as secrets.
  *
  * The Worker also serves the app itself (../dist): there the user signs in with
  * APP_PASSWORD (src/login.ts) and calls go to /api/...  An app opened elsewhere
  * sends APP_SECRET as "Authorization: Bearer <secret>" instead.
  */
 import { ebFetch, type EbCredentials } from './eb'
+import { ersteKey, keys, monoToken } from './keys'
 import { login, sameText, signedInUntil, type LoginEnv } from './login'
 import { mono } from './mono'
 
+export { KeyStore } from './keys'
 export { LoginLimit } from './login'
 
 interface Env extends LoginEnv {
-  EB_APP_ID: string
-  EB_PRIVATE_KEY: string
-  MONO_TOKEN?: string
-  /** another Monobank address, for local tests */
-  MONO_API?: string
   ALLOWED_ORIGINS?: string
 }
 
@@ -147,16 +143,16 @@ function customer(request: Request): Record<string, string> {
 async function answer(request: Request, path: string, env: Env, headers: Record<string, string>): Promise<Response> {
   if (path.startsWith('/mono/')) {
     try {
-      const answer = await mono(request.method, path, env.MONO_TOKEN, env.MONO_API)
+      const answer = await mono(request.method, path, await monoToken(env), env.MONO_API)
       return answer ? json(answer.status, answer.body, headers) : json(404, { error: 'NOT_FOUND' }, headers)
     } catch (e) {
       return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
     }
   }
-  if (!env.EB_APP_ID || !env.EB_PRIVATE_KEY) return json(500, { error: 'NOT_CONFIGURED', message: 'EB_APP_ID or EB_PRIVATE_KEY is not set' }, headers)
-
   try {
-    return await route(request, path, { appId: env.EB_APP_ID, privateKey: env.EB_PRIVATE_KEY }, headers)
+    const creds = await ersteKey(env)
+    if (!creds) return json(500, { error: 'NOT_CONFIGURED', message: 'no Enable Banking key' }, headers)
+    return await route(request, path, creds, headers)
   } catch (e) {
     return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
   }
@@ -174,7 +170,12 @@ export default {
       if (own) return own
       if (request.method !== 'GET' && origin !== url.origin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, {})
       if ((await signedInUntil(request, env)) === null) return json(401, { error: 'SIGNED_OUT' }, {})
-      return answer(request, path, env, { 'Cache-Control': 'no-store' })
+      const headers = { 'Cache-Control': 'no-store' }
+      if (path === '/keys' || path.startsWith('/keys/')) {
+        const kept = await keys(request.method, path, request.method === 'POST' ? await readBody(request) : null, env).catch(() => null)
+        return kept ? json(kept.status, kept.body, headers) : json(502, { error: 'WORKER_ERROR' }, headers)
+      }
+      return answer(request, path, env, headers)
     }
     const headers = corsHeaders(origin, env)
     const allowedOrigin = 'Access-Control-Allow-Origin' in headers

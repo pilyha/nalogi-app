@@ -9,7 +9,7 @@ $found = @(Get-Content -LiteralPath $file -Encoding UTF8 | ForEach-Object {
 })
 if ($found.Count -ne 1) { throw "Expected one Monobank token in the file, found $($found.Count)" }
 if ($CheckOnly) { Write-Host 'One token found.'; return }
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot)
 $found[0] | npx.cmd wrangler secret put MONO_TOKEN
 if ($LASTEXITCODE -ne 0) { throw 'MONO_TOKEN was not saved' }
 Write-Host 'DONE. The Monobank token is in the Worker.' -ForegroundColor Green

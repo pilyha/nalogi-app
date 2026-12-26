@@ -222,9 +222,15 @@ function explain(status: number, code: string | undefined, message: string | und
   if (code === 'SIGNED_OUT') return 'Вход закончился: введи пароль в настройках, в разделе «Банки»'
   if (code === 'BAD_APP_SECRET') return 'Worker не принял секрет этого устройства'
   if (code === 'ORIGIN_NOT_ALLOWED') return 'Worker не пускает этот адрес приложения (ALLOWED_ORIGINS в wrangler.toml)'
-  if (code === 'NOT_CONFIGURED') return 'В Worker не заданы EB_APP_ID или EB_PRIVATE_KEY'
-  if (code === 'MONO_NOT_CONFIGURED') return 'В Worker не задан токен Mono (MONO_TOKEN)'
-  if (code === 'MONO_BAD_TOKEN') return 'Mono не принял токен: создай новый и обнови его в Worker'
+  if (code === 'NOT_CONFIGURED') return 'Ключ Erste не задан: добавь его в настройках, в разделе «Банки»'
+  if (code === 'MONO_NOT_CONFIGURED') return 'Токен Mono не задан: добавь его в настройках, в разделе «Банки»'
+  if (code === 'MONO_BAD_TOKEN') return 'Mono не принял токен: создай новый и вставь его в настройках, в разделе «Банки»'
+  if (code === 'MONO_TOKEN_FORMAT') return 'Это не похоже на токен Mono: скопируй его целиком'
+  if (code === 'EB_APP_ID_FORMAT') return 'Это не похоже на номер приложения: скопируй его в Enable Banking целиком'
+  if (code === 'EB_KEY_FORMAT') return 'Это не файл ключа Enable Banking: нужен .pem, который скачался при создании приложения'
+  if (code === 'EB_KEY_REFUSED') return 'Enable Banking не принял ключ: проверь, что файл и номер от одного приложения'
+  if (code === 'EB_NOT_ACTIVE') return 'Приложение в Enable Banking ещё не активно: нажми там «Activate by linking accounts» и привяжи счета'
+  if (code === 'KEYS_NOT_AVAILABLE') return 'Эта версия Worker не умеет хранить ключи: выложи новую'
   if (code === 'MONO_RATE_LIMIT') return 'Mono отвечает раз в минуту: попробуй чуть позже'
   if (code === 'NOT_FOUND') return 'Worker не знает этот запрос: выложи его новую версию'
   if (code === 'ASPSP_RATE_LIMIT_EXCEEDED' || status === 429) return 'Банк ограничил число запросов, попробуй часов через 6'
@@ -306,7 +312,7 @@ export async function signIn(password: string): Promise<string | null> {
     const { error } = (await res.json().catch(() => ({}))) as { error?: string }
     if (error === 'WRONG_PASSWORD') return 'Пароль не подошёл'
     if (error === 'TOO_MANY_ATTEMPTS') return 'Слишком много попыток: подожди 15 минут'
-    if (error === 'PASSWORD_NOT_SET') return 'Пароль ещё не задан в Cloudflare (worker/setup-password.ps1)'
+    if (error === 'PASSWORD_NOT_SET') return 'Пароль не задан или короче 12 символов: в Cloudflare открой свой Worker → Settings → Variables and Secrets и поменяй APP_PASSWORD'
     return `Не получилось войти: ошибка ${res.status}`
   } catch {
     return 'Нет связи с сервером: проверь интернет'
@@ -344,7 +350,8 @@ interface SessionResponse {
   }[]
 }
 
-const appAddress = () => location.origin + location.pathname
+/** Where the app is open; Enable Banking sends the browser back here when it knows this address. */
+export const appAddress = () => location.origin + location.pathname
 
 /**
  * Starts a bank login.  Returns the bank page to open and whether the bank will

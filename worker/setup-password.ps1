@@ -2,7 +2,7 @@
 # Usage: .\setup-password.ps1   (asks for the password twice, nothing is printed)
 # Running it again changes the password and signs every device out.
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot)
 function Read-Password($prompt) {
   $secure = Read-Host $prompt -AsSecureString
   [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))

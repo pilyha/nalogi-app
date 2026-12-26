@@ -14,6 +14,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   deploy:
+    # a copy made with the deploy button lives on Cloudflare and has no GitHub Pages
+    if: github.repository == 'pilyha/nalogi-app'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

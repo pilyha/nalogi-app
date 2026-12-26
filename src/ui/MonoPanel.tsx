@@ -4,23 +4,31 @@ import { useLinks } from '../banks/links'
 import { connectMono, disconnectMono, monoItems, refreshMono, rowDate, useMono, type MonoItem } from '../banks/mono'
 import { dateTime } from '../format'
 import { useData } from '../store'
+import { KeyChange, MonoKeyForm, type BankKeys } from './BankKeys'
 import { LinkSection, amount, dayMonth, monthTitle } from './BankPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
 /** The Monobank part of «Банки» in settings. */
-export function MonoConnect() {
+export function MonoConnect({ keys, reload }: { keys: BankKeys | null; reload: () => void }) {
   const m = useMono()
   return (
     <>
       <p className="label">Mono</p>
-      {m.saved ? (
+      {keys && !keys.mono ? (
+        <MonoKeyForm onDone={reload} />
+      ) : m.saved ? (
         <ConfirmButton label="Отключить Mono на этом устройстве" confirmLabel="Отключить? Операции удалятся с устройства. Нажми ещё раз" onConfirm={disconnectMono} />
       ) : (
-        <button type="button" className="btn primary" disabled={m.busy} onClick={connectMono}>
+        <button type="button" className="btn primary" disabled={m.busy} onClick={() => connectMono()}>
           {m.busy ? 'Подключаю…' : 'Подключить Mono'}
         </button>
       )}
-      {m.error && <p className="bad small">{m.error}</p>}
+      {m.error && !(keys && !keys.mono) && <p className="bad small">{m.error}</p>}
+      {keys?.mono && (
+        <KeyChange bank="mono" name="токен Mono" from={keys.mono} reload={reload}>
+          <MonoKeyForm onDone={reload} />
+        </KeyChange>
+      )}
     </>
   )
 }

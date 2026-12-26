@@ -3,7 +3,7 @@
 # The app secret is left in the clipboard, nothing secret is printed.
 param([Parameter(Mandatory)][string]$KeyPath)
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location (Split-Path $PSScriptRoot)
 $key = Get-Item $KeyPath
 $appSecret = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
 

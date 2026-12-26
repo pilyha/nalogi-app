@@ -6,6 +6,7 @@
  * every device out.  Wrong guesses are counted in one Durable Object, so the limit
  * is exact wherever the requests come from.
  */
+import { appSecret, type KeysEnv } from './keys'
 
 const COOKIE = '__Host-nalogi'
 const DAY = 86400
@@ -17,9 +18,7 @@ const WINDOW = 15 * 60_000
 const PER_ADDRESS = 5
 const OVERALL = 40
 
-export interface LoginEnv {
-  APP_SECRET: string
-  APP_PASSWORD?: string
+export interface LoginEnv extends KeysEnv {
   LOGIN_LIMIT?: { idFromName(name: string): unknown; get(id: any): { fetch(url: string): Promise<Response> } }
 }
 
@@ -50,9 +49,9 @@ export class LoginLimit {
   }
 }
 
-async function sign(env: LoginEnv, expires: number): Promise<string> {
+async function sign(env: LoginEnv, secret: string, expires: number): Promise<string> {
   const text = new TextEncoder()
-  const key = await crypto.subtle.importKey('raw', text.encode(env.APP_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const key = await crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
   const mac = await crypto.subtle.sign('HMAC', key, text.encode(`session ${expires} ${env.APP_PASSWORD}`))
   return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -65,7 +64,7 @@ export function sameText(given: string, expected: string): boolean {
   return diff === 0
 }
 
-const passwordSet = (env: LoginEnv) => (env.APP_PASSWORD ?? '').length >= MIN_PASSWORD && (env.APP_SECRET ?? '').length >= 16
+const passwordSet = (env: LoginEnv) => (env.APP_PASSWORD ?? '').length >= MIN_PASSWORD
 const nowSec = () => Math.floor(Date.now() / 1000)
 const cookie = (value: string, age: number) => `${COOKIE}=${value}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Strict`
 
@@ -75,7 +74,8 @@ export async function signedInUntil(request: Request, env: LoginEnv): Promise<nu
   const value = (request.headers.get('Cookie') ?? '').split(/; */).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
   const m = /^([0-9]{10})[.]([0-9a-f]{64})$/.exec(value ?? '')
   if (!m || Number(m[1]) <= nowSec()) return null
-  return sameText(m[2], await sign(env, Number(m[1]))) ? Number(m[1]) : null
+  const secret = await appSecret(env)
+  return secret && sameText(m[2], await sign(env, secret, Number(m[1]))) ? Number(m[1]) : null
 }
 
 const answer = (status: number, body: unknown, setCookie?: string) =>
@@ -84,9 +84,9 @@ const answer = (status: number, body: unknown, setCookie?: string) =>
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(setCookie ? { 'Set-Cookie': setCookie } : {}) },
   })
 
-async function newCookie(env: LoginEnv): Promise<string> {
+async function newCookie(env: LoginEnv, secret: string): Promise<string> {
   const expires = nowSec() + SIGNED_IN_FOR
-  return cookie(`${expires}.${await sign(env, expires)}`, SIGNED_IN_FOR)
+  return cookie(`${expires}.${await sign(env, secret, expires)}`, SIGNED_IN_FOR)
 }
 
 /** Answers /me, /login and /logout for the app served from this same address; null for any other path. */
@@ -94,18 +94,19 @@ export async function login(request: Request, path: string, env: LoginEnv): Prom
   if (path === '/me' && request.method === 'GET') {
     const until = await signedInUntil(request, env)
     const renew = until !== null && until - nowSec() < RENEW_BELOW
-    return answer(200, { app: 'nalogi', signedIn: until !== null }, renew ? await newCookie(env) : undefined)
+    return answer(200, { app: 'nalogi', signedIn: until !== null }, renew ? await newCookie(env, (await appSecret(env))!) : undefined)
   }
   if (request.method !== 'POST' || (path !== '/login' && path !== '/logout')) return null
   if (request.headers.get('Origin') !== new URL(request.url).origin) return answer(403, { error: 'ORIGIN_NOT_ALLOWED' })
   if (path === '/logout') return answer(200, { signedIn: false }, cookie('', 0))
 
-  if (!passwordSet(env) || !env.LOGIN_LIMIT) return answer(500, { error: 'PASSWORD_NOT_SET', message: 'APP_PASSWORD is not set' })
+  const secret = passwordSet(env) && env.LOGIN_LIMIT ? await appSecret(env) : null
+  if (!secret || !env.LOGIN_LIMIT) return answer(500, { error: 'PASSWORD_NOT_SET', message: 'APP_PASSWORD is not set' })
   const body = (await request.json().catch(() => null)) as { password?: unknown } | null
   const limit = env.LOGIN_LIMIT.get(env.LOGIN_LIMIT.idFromName('login'))
   const ip = encodeURIComponent(request.headers.get('CF-Connecting-IP') ?? 'local')
   if (!(await limit.fetch(`https://limit/take?ip=${ip}`)).ok) return answer(429, { error: 'TOO_MANY_ATTEMPTS' })
   if (typeof body?.password !== 'string' || !sameText(body.password, env.APP_PASSWORD!)) return answer(401, { error: 'WRONG_PASSWORD' })
   await limit.fetch(`https://limit/clear?ip=${ip}`)
-  return answer(200, { signedIn: true }, await newCookie(env))
+  return answer(200, { signedIn: true }, await newCookie(env, secret))
 }

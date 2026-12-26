@@ -3,6 +3,7 @@ import { dateTime } from '../format'
 import { connect, disconnect, getConfig, resolveConflict, syncNow, useSync, type SyncState } from '../sync'
 import { ConfirmButton } from './common'
 
+const REPO_URL = 'https://github.com/new?name=nalogi-data&visibility=private'
 const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
 
 // data saved before versions existed carries version 0
@@ -44,7 +45,7 @@ export function ConflictBanner() {
 }
 
 function ConnectForm() {
-  const [repo, setRepo] = useState('pilyha/nalogi-data')
+  const [repo, setRepo] = useState('')
   const [token, setToken] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -69,8 +70,9 @@ function ConnectForm() {
         зашифрованные паролем, который знаешь только ты.
       </p>
       <details className="howto">
-        <summary>Как получить токен (один раз)</summary>
+        <summary>Как получить репозиторий и токен (один раз)</summary>
         <ol className="small">
+          <li>Заведи аккаунт GitHub и создай <a href={REPO_URL} target="_blank" rel="noreferrer">приватный репозиторий</a>: имя <b>nalogi-data</b>, видимость <b>Private</b>.</li>
           <li>Открой <a href={TOKEN_URL} target="_blank" rel="noreferrer">github.com → Fine-grained token</a>.</li>
           <li>Token name: <b>nalogi</b>. Expiration — например, 1 год.</li>
           <li>Repository access → <b>Only select repositories</b> → <b>nalogi-data</b>.</li>
@@ -80,7 +82,7 @@ function ConnectForm() {
       </details>
       <label className="field">
         Репозиторий
-        <input value={repo} onChange={(e) => setRepo(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} />
+        <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="имя на GitHub/nalogi-data" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
       </label>
       <label className="field">
         Токен GitHub
@@ -92,7 +94,7 @@ function ConnectForm() {
       </label>
       <p className="muted small">Запомни пароль: без него данные в GitHub не прочитать, и восстановить его нельзя.</p>
       {error && <p className="bad small">{error}</p>}
-      <button type="button" className="btn primary" disabled={busy || !token.trim() || !password} onClick={submit}>
+      <button type="button" className="btn primary" disabled={busy || !repo.trim() || !token.trim() || !password} onClick={submit}>
         {busy ? 'Подключаю…' : 'Включить синхронизацию'}
       </button>
     </>

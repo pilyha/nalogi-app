@@ -9,6 +9,7 @@ import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
 import { disconnectMono, useMono } from '../banks/mono'
+import { ErsteKeyForm, KeyChange, useBankKeys } from './BankKeys'
 import { MonoConnect } from './MonoPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
@@ -104,10 +105,37 @@ function ErsteConnect() {
   )
 }
 
+const DEPLOY = 'https://deploy.workers.cloudflare.com/?url=https://github.com/pilyha/nalogi-app'
+
+/** On the public page: how to get a copy of the app that can reach the banks. */
+function OwnCopy() {
+  return (
+    <section className="group">
+      <h4>Банки</h4>
+      <p className="small">
+        Erste и Mono подключаются только в своей копии приложения: ключи банков хранятся в твоём Cloudflare, и доступа к ним нет
+        ни у кого другого. Это бесплатно.
+      </p>
+      <details className="howto">
+        <summary>Как создать свою копию</summary>
+        <ol className="small">
+          <li>Заведи аккаунты на <a href="https://github.com/signup" target="_blank" rel="noreferrer">GitHub</a> и <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Cloudflare</a>.</li>
+          <li>Нажми кнопку ниже, войди в Cloudflare и разреши ему доступ к GitHub.</li>
+          <li>В поле <b>APP_PASSWORD</b> придумай пароль приложения: не короче 12 символов. Остальное не меняй и запусти создание.</li>
+          <li>Когда всё закончится, открой адрес вида <b>nalogi-banks.имя.workers.dev</b> и поставь его на экран «Домой».</li>
+          <li>Там введи пароль в «Настройки → Банки» и добавь ключи банков. Данные отсюда перенеси через «Резервная копия (JSON)» и импорт.</li>
+        </ol>
+      </details>
+      <a className="btn primary" href={DEPLOY} target="_blank" rel="noreferrer">Создать свою копию</a>
+    </section>
+  )
+}
+
 export function BankSettings() {
   const s = useBanks()
+  const [keys, reload] = useBankKeys(s.hosted && !!s.settings)
   // the public page has no banks; a device connected there before keeps them until it moves
-  if (!s.hosted && !s.settings) return null
+  if (!s.hosted && !s.settings) return <OwnCopy />
   return (
     <section className="group">
       <h4>Банки</h4>
@@ -117,10 +145,17 @@ export function BankSettings() {
           не перейдут: сначала сохрани здесь «Резервная копия (JSON)» ниже, потом импортируй её там.
         </p>
       )}
-      {s.settings ? <ErsteConnect /> : <SignInForm />}
+      {!s.settings && <SignInForm />}
+      {s.settings && <p className="label">Erste</p>}
+      {s.settings && (keys && !keys.erste ? <ErsteKeyForm onDone={reload} /> : <ErsteConnect />)}
       {s.error && <p className="bad small">{s.error}</p>}
       {s.warning && <p className="muted small">{s.warning}</p>}
-      {s.settings && <MonoConnect />}
+      {keys?.erste && (
+        <KeyChange bank="erste" name="ключ Erste" from={keys.erste} reload={reload}>
+          <ErsteKeyForm onDone={reload} />
+        </KeyChange>
+      )}
+      {s.settings && <MonoConnect keys={keys} reload={reload} />}
       {s.settings && (
         <ConfirmButton
           label={s.hosted ? 'Выйти на этом устройстве' : 'Забыть адрес и секрет Worker'}
