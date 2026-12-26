@@ -1,0 +1,150 @@
+/*
+ * nalogi-banks: a small proxy between the app and Enable Banking.
+ *
+ * Enable Banking does not answer browser requests (no CORS) and the application's
+ * private key must not live in the page, so the app calls this Worker instead.
+ * The Worker holds the key, signs each request and passes on only what the app
+ * needs to read accounts: no payments, nothing else.
+ *
+ * Secrets (wrangler secret put): EB_APP_ID, EB_PRIVATE_KEY, APP_SECRET.
+ * The app sends APP_SECRET as "Authorization: Bearer <secret>".
+ */
+import { ebFetch, type EbCredentials } from './eb'
+
+interface Env {
+  EB_APP_ID: string
+  EB_PRIVATE_KEY: string
+  APP_SECRET: string
+  ALLOWED_ORIGINS?: string
+}
+
+interface Bank {
+  name: string
+  country: string
+  maximum_consent_validity: number
+  beta?: boolean
+}
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const TRANSACTION_QUERY = ['date_from', 'date_to', 'continuation_key', 'strategy', 'transaction_status']
+
+const splitList = (s?: string) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean)
+
+function corsHeaders(origin: string | null, env: Env): Record<string, string> {
+  if (!origin || !splitList(env.ALLOWED_ORIGINS).includes(origin)) return {}
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  }
+}
+
+function json(status: number, body: unknown, headers: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } })
+}
+
+async function relay(res: Response, headers: Record<string, string>): Promise<Response> {
+  const text = await res.text()
+  return new Response(text || '{}', { status: res.status, headers: { 'Content-Type': 'application/json', ...headers } })
+}
+
+function sameSecret(given: string, expected: string): boolean {
+  const a = new TextEncoder().encode(given)
+  const b = new TextEncoder().encode(expected)
+  let diff = a.length ^ b.length
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0)
+  return diff === 0 && b.length >= 16
+}
+
+async function readBody<T>(request: Request): Promise<T | null> {
+  try {
+    return (await request.json()) as T
+  } catch {
+    return null
+  }
+}
+
+async function info(creds: EbCredentials, country: string, headers: Record<string, string>): Promise<Response> {
+  const query = new URLSearchParams({ country, psu_type: 'personal' })
+  const [appRes, banksRes] = await Promise.all([ebFetch(creds, 'GET', '/application'), ebFetch(creds, 'GET', '/aspsps', { query })])
+  if (!appRes.ok) return relay(appRes, headers)
+  if (!banksRes.ok) return relay(banksRes, headers)
+  const app = (await appRes.json()) as { redirect_urls?: string[] }
+  const banks = (await banksRes.json()) as { aspsps?: Bank[] }
+  return json(200, {
+    redirect_urls: app.redirect_urls ?? [],
+    banks: (banks.aspsps ?? []).map((b) => ({ name: b.name, country: b.country, maximum_consent_validity: b.maximum_consent_validity, beta: !!b.beta })),
+  }, headers)
+}
+
+async function route(request: Request, creds: EbCredentials, headers: Record<string, string>): Promise<Response> {
+  const url = new URL(request.url)
+  const parts = url.pathname.split('/').filter(Boolean)
+  const method = request.method
+
+  if (method === 'GET' && url.pathname === '/info') {
+    return info(creds, url.searchParams.get('country') ?? 'PL', headers)
+  }
+
+  if (method === 'POST' && url.pathname === '/auth') {
+    const body = await readBody<{ bank?: { name?: string; country?: string }; redirect_url?: string; state?: string; valid_until?: string }>(request)
+    if (!body?.bank?.name || !body.bank.country || !body.redirect_url || !body.state || !body.valid_until) {
+      return json(400, { error: 'BAD_REQUEST', message: 'bank, redirect_url, state and valid_until are required' }, headers)
+    }
+    return relay(await ebFetch(creds, 'POST', '/auth', {
+      body: {
+        access: { valid_until: body.valid_until },
+        aspsp: { name: body.bank.name, country: body.bank.country },
+        state: body.state,
+        redirect_url: body.redirect_url,
+        psu_type: 'personal',
+      },
+    }), headers)
+  }
+
+  if (method === 'POST' && url.pathname === '/sessions') {
+    const body = await readBody<{ code?: string }>(request)
+    if (!body?.code) return json(400, { error: 'BAD_REQUEST', message: 'code is required' }, headers)
+    return relay(await ebFetch(creds, 'POST', '/sessions', { body: { code: body.code } }), headers)
+  }
+
+  if (method === 'GET' && parts[0] === 'sessions' && parts.length === 2 && ID.test(parts[1])) {
+    return relay(await ebFetch(creds, 'GET', `/sessions/${parts[1]}`), headers)
+  }
+
+  if (method === 'GET' && parts[0] === 'accounts' && parts.length === 3 && ID.test(parts[1])) {
+    if (parts[2] === 'balances') return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/balances`), headers)
+    if (parts[2] === 'transactions') {
+      const query = new URLSearchParams()
+      for (const key of TRANSACTION_QUERY) {
+        const value = url.searchParams.get(key)
+        if (value) query.set(key, value)
+      }
+      return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/transactions`, { query }), headers)
+    }
+  }
+
+  return json(404, { error: 'NOT_FOUND' }, headers)
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const origin = request.headers.get('Origin')
+    const headers = corsHeaders(origin, env)
+    const allowedOrigin = 'Access-Control-Allow-Origin' in headers
+    if (request.method === 'OPTIONS') return new Response(null, { status: allowedOrigin ? 204 : 403, headers })
+    if (origin && !allowedOrigin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, headers)
+
+    const given = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '')
+    if (!sameSecret(given, env.APP_SECRET ?? '')) return json(401, { error: 'BAD_APP_SECRET', message: 'wrong app secret' }, headers)
+    if (!env.EB_APP_ID || !env.EB_PRIVATE_KEY) return json(500, { error: 'NOT_CONFIGURED', message: 'EB_APP_ID or EB_PRIVATE_KEY is not set' }, headers)
+
+    try {
+      return await route(request, { appId: env.EB_APP_ID, privateKey: env.EB_PRIVATE_KEY }, headers)
+    } catch (e) {
+      return json(502, { error: 'WORKER_ERROR', message: e instanceof Error ? e.message : String(e) }, headers)
+    }
+  },
+}

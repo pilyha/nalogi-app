@@ -10,3 +10,6 @@ expected.json
 *импорт*.json
 Налоги*.json
 .idea/
+# Cloudflare Worker: local state and local secrets
+.wrangler/
+.dev.vars

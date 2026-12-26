@@ -3,6 +3,7 @@ import { accountUAH, accountsTotal, uid } from '../calc'
 import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
+import { BankCard } from './BankPanel'
 import { AmountField, Card, ConfirmButton, IconButton, Icons, Page, Segmented, Sheet } from './common'
 import { useRates } from './useRates'
 
@@ -73,6 +74,7 @@ export function Accounts() {
           </button>
         ))}
       </Card>
+      <BankCard />
       <p className="muted small center">Валюта пересчитывается по курсу покупки Монобанка, итог в $ и € — по курсу продажи.</p>
       {editing && <AccountEditor account={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
     </Page>

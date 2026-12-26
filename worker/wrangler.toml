@@ -1,0 +1,13 @@
+name = "nalogi-banks"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+# pages allowed to call the Worker: the app on GitHub Pages and the local dev server
+ALLOWED_ORIGINS = "https://pilyha.github.io,http://localhost:5173"
+
+# secrets, set once with `npx wrangler secret put <NAME>`:
+#   EB_APP_ID       Enable Banking application id
+#   EB_PRIVATE_KEY  contents of the application's .pem private key
+#   APP_SECRET      a long random string; the app sends it with every request

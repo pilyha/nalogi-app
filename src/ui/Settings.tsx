@@ -5,6 +5,7 @@ import { readWorkbook } from '../excelImport'
 import { KEY, normalize, nextVersion, replaceData, update, useData, isEmpty, hadSaveError } from '../store'
 import type { AppData } from '../types'
 import { disconnect, getConfig } from '../sync'
+import { BankSettings } from './BankPanel'
 import { ConfirmButton, Sheet, toast } from './common'
 import { SyncSettings } from './SyncPanel'
 import { refreshIfStale } from './useRates'
@@ -143,6 +144,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title="Данные" onClose={onClose}>
       <SyncSettings />
+      <BankSettings />
 
       <section className="group">
         <h4>Экспорт</h4>

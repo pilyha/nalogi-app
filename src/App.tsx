@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { initBanks } from './banks/erste'
 import { ensureYear, sortedYears } from './calc'
 import { getData, requestPersistence, update, useData } from './store'
 import { Accounts } from './ui/Accounts'
@@ -36,6 +37,7 @@ export function App() {
     }
     refreshIfStale()
     startAutoSync()
+    initBanks()
     const onVisible = () => document.visibilityState === 'visible' && refreshIfStale()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
