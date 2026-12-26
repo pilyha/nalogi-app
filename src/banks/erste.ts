@@ -17,6 +17,8 @@ const COUNTRY = 'PL'
 const BANK_PATTERN = /erste/i
 /** banks allow about 4 background fetches a day per account */
 const AUTO_REFRESH_GAP = 6 * 3600_000
+/** what banks give without a new login, and what is asked for when the whole history fails */
+const RECENT_DAYS = 89
 /** re-read this many days before the newest stored operation: late bookings */
 const OVERLAP_DAYS = 10
 const BALANCE_ORDER = ['ITAV', 'CLAV', 'XPCD', 'ITBD', 'CLBD', 'OPAV', 'OPBD']
@@ -103,12 +105,16 @@ export interface AccountData {
   booked: StoredTx[]
   pending: StoredTx[]
   balance?: Balance
-  /** last complete fetch */
+  /** when the balance was read */
+  balanceAt?: number
+  /** last complete fetch of operations */
   fetchedAt?: number
   /** last attempt, successful or not: the bank counts both */
   attemptedAt?: number
   /** a full-history fetch ran to its last page; until then every fetch asks for the longest period */
   historyComplete?: boolean
+  /** the whole history failed, so only the recent days were read */
+  recentOnly?: boolean
 }
 
 export interface BanksState {
@@ -221,7 +227,8 @@ function explain(status: number, code: string | undefined, message: string | und
   if (code === 'MONO_BAD_TOKEN') return 'Mono не принял токен: создай новый и обнови его в Worker'
   if (code === 'MONO_RATE_LIMIT') return 'Mono отвечает раз в минуту: попробуй чуть позже'
   if (code === 'NOT_FOUND') return 'Worker не знает этот запрос: выложи его новую версию'
-  if (code === 'ASPSP_RATE_LIMIT_EXCEEDED' || status === 429) return 'Банк ограничил число запросов: попробуй через несколько часов'
+  if (code === 'ASPSP_RATE_LIMIT_EXCEEDED' || status === 429) return 'Банк ограничил число запросов, попробуй часов через 6'
+  if (code === 'ASPSP_ERROR') return 'Банк не ответил на запрос, попробуй позже'
   if (code === 'EXPIRED_SESSION' || code === 'REVOKED_SESSION' || code === 'CLOSED_SESSION' || code === 'INVALID_SESSION') {
     return 'Доступ к банку закончился: войди в банк заново'
   }
@@ -492,15 +499,16 @@ const rank = (type?: string) => {
 const emptyAccount = (hash: string): AccountData => ({ hash, booked: [], pending: [] })
 
 async function fetchTransactions(account: ErsteAccount, full: boolean) {
-  let data: AccountData = { ...(state.data[account.hash] ?? emptyAccount(account.hash)), attemptedAt: Date.now() }
+  let data: AccountData = { ...(state.data[account.hash] ?? emptyAccount(account.hash)) }
   if (full) data.historyComplete = false
-  await saveAccount(data)
 
-  const query = new URLSearchParams()
+  let recentOnly = !!data.historyComplete && data.recentOnly
+  let query = new URLSearchParams()
   const newest = data.booked.map((s) => rawDate(s.raw)).filter(Boolean).sort().pop()
-  const longest = !data.historyComplete || !newest
+  const longest = !data.historyComplete
+  const recent = daysBefore(new Date().toISOString().slice(0, 10), RECENT_DAYS)
   if (longest) query.set('strategy', 'longest')
-  else query.set('date_from', daysBefore(newest, OVERLAP_DAYS))
+  else query.set('date_from', newest ? daysBefore(newest, OVERLAP_DAYS) : recent)
 
   const booked = new Map(data.booked.map((s) => [s.key, s]))
   const pending: StoredTx[] = []
@@ -509,7 +517,14 @@ async function fetchTransactions(account: ErsteAccount, full: boolean) {
   let continuation: string | null = null
   do {
     if (continuation) query.set('continuation_key', continuation)
-    const page: { transactions?: RawTx[]; continuation_key?: string | null } = await call(`/accounts/${account.uid}/transactions?${query}`)
+    const ask = () => call<{ transactions?: RawTx[]; continuation_key?: string | null }>(`/accounts/${account.uid}/transactions?${query}`)
+    const page: Awaited<ReturnType<typeof ask>> = await ask().catch((e) => {
+      // some accounts can't give the whole history at once: take the recent part
+      if (!longest || continuation || !(e instanceof BankError) || e.code !== 'ASPSP_ERROR') throw e
+      query = new URLSearchParams({ date_from: recent })
+      recentOnly = true
+      return ask()
+    })
     for (const raw of page.transactions ?? []) {
       const base = txKey(raw)
       const seen = base.startsWith('h:') ? repeats.get(base) ?? 0 : 0
@@ -523,33 +538,40 @@ async function fetchTransactions(account: ErsteAccount, full: boolean) {
     await saveAccount(data)
     continuation = page.continuation_key ?? null
   } while (continuation)
-  await saveAccount({ ...data, pending, fetchedAt: Date.now(), historyComplete: data.historyComplete || longest })
+  await saveAccount({ ...data, pending, fetchedAt: Date.now(), historyComplete: data.historyComplete || longest, recentOnly })
 }
 
 async function fetchBalance(account: ErsteAccount) {
   const balances: { balances?: RawBalance[] } = await call(`/accounts/${account.uid}/balances`)
   const data = state.data[account.hash] ?? emptyAccount(account.hash)
-  await saveAccount({ ...data, balance: pickBalance(balances.balances ?? []) ?? data.balance })
+  await saveAccount({ ...data, balance: pickBalance(balances.balances ?? []) ?? data.balance, balanceAt: Date.now() })
 }
 
-/** Operations of every account first, balances after: the bank's daily cap may run out midway. */
+const rateLimited = (e: unknown) => e instanceof BankError && (e.status === 429 || e.code === 'ASPSP_RATE_LIMIT_EXCEEDED')
+
+/** Balance, then operations, account by account; an account the bank has limited is not asked again. */
 async function refreshAccounts(session: ErsteSession, { full = false, force = false } = {}) {
-  const errors: string[] = []
+  // reason -> what failed, so one reason is told once
+  const failed = new Map<string, Set<string>>()
   const due = session.accounts.filter((account) => {
     const d = state.data[account.hash]
     const last = Math.max(d?.attemptedAt ?? 0, d?.fetchedAt ?? 0)
     return full || force || !last || Date.now() - last >= AUTO_REFRESH_GAP
   })
-  const attempt = async (account: ErsteAccount, task: () => Promise<void>) => {
-    try {
-      await task()
-    } catch (e) {
-      errors.push(`${accountLabel(account)}: ${e instanceof Error ? e.message : String(e)}`)
+  for (const account of due) {
+    await saveAccount({ ...(state.data[account.hash] ?? emptyAccount(account.hash)), attemptedAt: Date.now() })
+    for (const task of [() => fetchBalance(account), () => fetchTransactions(account, full)]) {
+      try {
+        await task()
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : String(e)
+        failed.set(reason, (failed.get(reason) ?? new Set()).add(`·${account.iban?.slice(-4) ?? '????'}`))
+        if (!state.settings) throw e // signed out: the rest would fail too
+        if (rateLimited(e)) break
+      }
     }
   }
-  for (const account of due) await attempt(account, () => fetchTransactions(account, full))
-  for (const account of due) await attempt(account, () => fetchBalance(account))
-  if (errors.length) throw new Error(errors.join('; '))
+  if (failed.size) throw new Error([...failed].map(([reason, names]) => `${[...names].join(', ')}: ${reason}`).join('. '))
 }
 
 /** Button "refresh": asks the bank even if the last fetch was recent. */

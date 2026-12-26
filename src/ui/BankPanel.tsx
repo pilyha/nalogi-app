@@ -253,7 +253,8 @@ export function BankCard() {
               <div className="row-main">
                 <div className="row-title">{linked?.name ?? accountLabel(a)}</div>
                 <div className="row-sub">
-                  {d?.fetchedAt ? `обновлено ${dateTime(d.fetchedAt)}` : 'ещё не скачано'}
+                  {d?.balanceAt || d?.fetchedAt ? `обновлено ${dateTime(d.balanceAt ?? d.fetchedAt!)}` : 'ещё не обновлялся'}
+                  {!d?.fetchedAt ? ' · операции не загружены' : d.recentOnly ? ' · операции за 3 месяца' : ''}
                   {linked ? '' : ' · не учтён в итоге'}
                 </div>
               </div>

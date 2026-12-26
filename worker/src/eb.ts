@@ -62,13 +62,14 @@ export async function ebFetch(
   creds: EbCredentials,
   method: 'GET' | 'POST',
   path: string,
-  options: { query?: URLSearchParams; body?: unknown } = {},
+  options: { query?: URLSearchParams; body?: unknown; psu?: Record<string, string> } = {},
 ): Promise<Response> {
   const url = new URL(EB_API + path)
   if (options.query) url.search = options.query.toString()
   const headers: Record<string, string> = {
     Authorization: `Bearer ${await bearerToken(creds.appId, creds.privateKey)}`,
     Accept: 'application/json',
+    ...options.psu,
   }
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
   return fetch(url, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) })

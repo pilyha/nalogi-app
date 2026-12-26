@@ -119,18 +119,28 @@ async function route(request: Request, path: string, creds: EbCredentials, heade
   }
 
   if (method === 'GET' && parts[0] === 'accounts' && parts.length === 3 && ID.test(parts[1])) {
-    if (parts[2] === 'balances') return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/balances`), headers)
+    if (parts[2] === 'balances') return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/balances`, { psu: customer(request) }), headers)
     if (parts[2] === 'transactions') {
       const query = new URLSearchParams()
       for (const key of TRANSACTION_QUERY) {
         const value = url.searchParams.get(key)
         if (value) query.set(key, value)
       }
-      return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/transactions`, { query }), headers)
+      return relay(await ebFetch(creds, 'GET', `/accounts/${parts[1]}/transactions`, { query, psu: customer(request) }), headers)
     }
   }
 
   return json(404, { error: 'NOT_FOUND' }, headers)
+}
+
+/**
+ * Tells the bank that its customer is there: the app asks only while it is open.
+ * Without this a bank treats the request as a background one, about 4 a day.
+ */
+function customer(request: Request): Record<string, string> {
+  const ip = request.headers.get('CF-Connecting-IP')
+  const agent = request.headers.get('User-Agent')
+  return ip && agent ? { 'Psu-Ip-Address': ip, 'Psu-User-Agent': agent } : {}
 }
 
 /** Answers an allowed request. */
