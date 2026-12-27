@@ -75,9 +75,7 @@ export function MonoCard() {
   const [open, setOpen] = useState<string | null>(null)
   if (!settings || !m.saved) return null
 
-  // an empty account is hidden until there is money on it
   const items = monoItems(m.saved)
-    .filter((item) => item.balance !== 0)
     .map((item) => ({ item, linked: accounts.find((a) => a.id === links.find((l) => l.hash === item.hash)?.accountId) }))
   const opened = items.find(({ item }) => item.hash === open)?.item
 
