@@ -72,6 +72,14 @@ export interface Rates {
   source: 'monobank' | 'excel'
 }
 
+/** The user's corrections to what operations were spent on; the values are category ids. */
+export interface SpendingRules {
+  /** by operation */
+  ops: Record<string, string>
+  /** by merchant, for its every operation */
+  merchants: Record<string, string>
+}
+
 export interface AppData {
   app: 'nalogi'
   version: 1
@@ -84,4 +92,5 @@ export interface AppData {
   years: Record<string, YearData>
   accounts: Account[]
   rates: Rates | null
+  spending?: SpendingRules
 }

@@ -64,6 +64,8 @@ interface Incoming {
 function applyImport(current: AppData, { data, fileTime }: Incoming) {
   let next: AppData = { ...data, updatedAt: nextVersion(), editedAt: fileTime }
   if (current.rates && (!next.rates || current.rates.fetchedAt > next.rates.fetchedAt)) next = { ...next, rates: current.rates }
+  // a file from before spending categories says nothing about them
+  if (!next.spending && current.spending) next = { ...next, spending: current.spending }
   replaceData(next)
   refreshIfStale()
 }

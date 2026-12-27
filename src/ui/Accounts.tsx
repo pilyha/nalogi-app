@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLinkedIds } from '../banks/links'
 import { accountUAH, accountsTotal, uid } from '../calc'
 import { SYMBOL, money, parseAmount, toInput, whole, withCur } from '../format'
@@ -57,7 +57,7 @@ function AccountEditor({ account, onClose }: { account: Account | null; onClose:
   )
 }
 
-export function Accounts() {
+export function Accounts({ head }: { head: ReactNode }) {
   const data = useData()
   const { refresh, loading } = useRates()
   const [editing, setEditing] = useState<Account | 'new' | null>(null)
@@ -82,6 +82,7 @@ export function Accounts() {
 
   return (
     <Page title="Счета" action={<IconButton label="Добавить счёт" onClick={() => setEditing('new')}>{Icons.plus}</IconButton>}>
+      {head}
       <Card aside={<IconButton label="Обновить курс" onClick={refresh}><span className={loading ? 'spin' : ''}>{Icons.refresh}</span></IconButton>} title="Итого">
         <div className="hero">{whole(total.uah)} ₴</div>
         <div className="muted">≈ ${money(total.usd)} · ≈ €{money(total.eur)}</div>

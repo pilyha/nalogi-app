@@ -394,5 +394,6 @@ export async function readWorkbook(buf: ArrayBuffer, current?: AppData): Promise
     years,
     accounts: keepKinds(accounts, backup?.accounts, current?.accounts),
     rates: current?.rates ?? backup?.rates ?? fileRates,
+    spending: current?.spending,
   })
 }

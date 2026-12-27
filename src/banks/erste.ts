@@ -392,7 +392,7 @@ export function cancelLogin() {
 const normIban = (s: string | null | undefined) => (s ? s.replace(/[^A-Za-z0-9]/g, '').toUpperCase() : null)
 
 /** Account number without the country letters: "PL61 1090…" and "61 1090…" (NRB) compare equal. */
-const accountNumberKey = (s: string | null | undefined) => normIban(s)?.replace(/^[A-Z]{2}(?=[0-9]{2})/, '') ?? null
+export const accountNumberKey = (s: string | null | undefined) => normIban(s)?.replace(/^[A-Z]{2}(?=[0-9]{2})/, '') ?? null
 
 /** Finishes a login from the address the bank sent the browser back to. */
 export async function finishLogin(address: string): Promise<void> {
@@ -649,6 +649,10 @@ export function accountMonths(data: AccountData | undefined): string[] {
   const months = [...(data?.booked ?? []), ...(data?.pending ?? [])].map((s) => rawDate(s.raw).slice(0, 7)).filter(Boolean)
   return [...new Set(months)].sort().reverse()
 }
+
+/** Every stored operation of the account, those not booked yet included. */
+export const accountTxs = (account: ErsteAccount, data: AccountData | undefined, ownIbans: Set<string>): BankTx[] =>
+  [...(data?.pending ?? []), ...(data?.booked ?? [])].map((s) => toTx(s, account, ownIbans))
 
 export interface MonthSummary {
   ops: BankTx[]

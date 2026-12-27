@@ -6,27 +6,34 @@ import { ensureYear, sortedYears } from './calc'
 import { getData, requestPersistence, update, useData } from './store'
 import { Accounts } from './ui/Accounts'
 import { Balances } from './ui/Balances'
-import { Icons, Toaster } from './ui/common'
+import { Icons, Segmented, Toaster } from './ui/common'
 import { Dashboard } from './ui/Dashboard'
 import { Income } from './ui/Income'
 import { Settings } from './ui/Settings'
+import { Spending } from './ui/Spending'
 import { Taxes } from './ui/Taxes'
 import { refreshIfStale } from './ui/useRates'
 import { startAutoSync } from './sync'
 
-type Tab = 'home' | 'income' | 'taxes' | 'accounts' | 'balances'
+type Tab = 'home' | 'income' | 'spending' | 'taxes' | 'accounts'
+type AccountsView = 'now' | 'months'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: 'home', label: 'Главная', icon: Icons.home },
   { id: 'income', label: 'Доходы', icon: Icons.income },
+  { id: 'spending', label: 'Траты', icon: Icons.spending },
   { id: 'taxes', label: 'Налоги', icon: Icons.taxes },
   { id: 'accounts', label: 'Счета', icon: Icons.accounts },
-  { id: 'balances', label: 'Остатки', icon: Icons.balances },
+]
+const ACCOUNTS_VIEWS: { value: AccountsView; label: string }[] = [
+  { value: 'now', label: 'Счета' },
+  { value: 'months', label: 'Остатки по месяцам' },
 ]
 
 export function App() {
   const data = useData()
   const [tab, setTab] = useState<Tab>('home')
+  const [accountsView, setAccountsView] = useState<AccountsView>('now')
   const [settings, setSettings] = useState(false)
   const [year, setYear] = useState(() => new Date().getFullYear())
 
@@ -49,11 +56,12 @@ export function App() {
 
   useEffect(() => {
     window.scrollTo(0, 0)
-  }, [tab])
+  }, [tab, accountsView])
 
   // the selected year may disappear after a delete or an import
   const years = sortedYears(data)
   const shownYear = data.years[year] ? year : years[years.length - 1].year
+  const accountsSwitch = <div className="page-switch"><Segmented options={ACCOUNTS_VIEWS} value={accountsView} onChange={setAccountsView} /></div>
 
   return (
     <>
@@ -68,8 +76,9 @@ export function App() {
       )}
       {tab === 'income' && <Income year={shownYear} setYear={setYear} />}
       {tab === 'taxes' && <Taxes year={shownYear} setYear={setYear} />}
-      {tab === 'accounts' && <Accounts />}
-      {tab === 'balances' && <Balances year={shownYear} setYear={setYear} />}
+      {tab === 'spending' && <Spending openSettings={() => setSettings(true)} />}
+      {tab === 'accounts' && accountsView === 'now' && <Accounts head={accountsSwitch} />}
+      {tab === 'accounts' && accountsView === 'months' && <Balances head={accountsSwitch} year={shownYear} setYear={setYear} />}
 
       <nav className="tabbar">
         {TABS.map((t) => (

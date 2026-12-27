@@ -203,12 +203,14 @@ async function upload(cfg: SyncConfig, data: AppData, sha: string | undefined, s
 
 /** What a person sees in the data: ids, rates and timestamps don't count. */
 function fingerprint(d: AppData) {
+  const sorted = (x: Record<string, string> = {}) => Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))
   return JSON.stringify({
     years: sortedYears(d).map((y) => ({
       ...y,
       months: y.months.map((m) => ({ usd: m.usd, entries: m.entries.map((e) => [e.amount, e.note ?? '']) })),
     })),
     accounts: d.accounts.map((a) => [a.name, a.currency, a.balance, a.kind ?? 'bank']),
+    spending: [sorted(d.spending?.ops), sorted(d.spending?.merchants)],
   })
 }
 

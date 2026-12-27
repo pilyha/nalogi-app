@@ -1,12 +1,19 @@
 import { useSyncExternalStore } from 'react'
 import { newYear } from './calc'
-import type { AppData, ExtraTax, YearData } from './types'
+import type { AppData, ExtraTax, SpendingRules, YearData } from './types'
 
 export const KEY = 'nalogi-data-v1'
 
 function emptyData(): AppData {
   const year = new Date().getFullYear()
   return { app: 'nalogi', version: 1, years: { [year]: newYear(year) }, accounts: [], rates: null }
+}
+
+function normalizeRules(raw: any): SpendingRules | null {
+  const strings = (x: any): Record<string, string> =>
+    Object.fromEntries(Object.entries(x && typeof x === 'object' ? x : {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  const rules = { ops: strings(raw?.ops), merchants: strings(raw?.merchants) }
+  return Object.keys(rules.ops).length || Object.keys(rules.merchants).length ? rules : null
 }
 
 /** Fills in anything missing so older or hand-made files still load. */
@@ -59,6 +66,7 @@ export function normalize(raw: any): AppData {
     }
   }
   if (!Object.keys(years).length) Object.assign(years, emptyData().years)
+  const spending = normalizeRules(raw.spending)
   return {
     app: 'nalogi',
     version: 1,
@@ -75,6 +83,7 @@ export function normalize(raw: any): AppData {
       ...(a.kind === 'cash' || a.kind === 'crypto' ? { kind: a.kind } : {}),
     })),
     rates: raw.rates?.usd && raw.rates?.eur && raw.rates?.pln ? raw.rates : null,
+    ...(spending ? { spending } : {}),
   }
 }
 

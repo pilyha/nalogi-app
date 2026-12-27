@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { MONTHS, MONTHS_GEN, accountsTotal, ensureYear, monthEndRows, type MonthEndRow } from '../calc'
 import { parseAmount, signed, toInput, whole } from '../format'
 import { update, useData } from '../store'
@@ -59,7 +59,7 @@ function BalanceEditor({ year, month, row, onClose }: { year: number; month: num
   )
 }
 
-export function Balances({ year, setYear }: { year: number; setYear: (y: number) => void }) {
+export function Balances({ head, year, setYear }: { head: ReactNode; year: number; setYear: (y: number) => void }) {
   const data = useData()
   const [editing, setEditing] = useState<number | null>(null)
   const total = Math.round(accountsTotal(data.accounts, data.rates).uah)
@@ -79,7 +79,8 @@ export function Balances({ year, setYear }: { year: number; setYear: (y: number)
   }
 
   return (
-    <Page title="Остатки">
+    <Page title="Счета">
+      {head}
       <Card title="Сейчас на счетах">
         <div className="hero">{whole(total)} ₴</div>
         <button type="button" className={`btn ${existing != null ? '' : 'primary'}`} onClick={record} disabled={!data.accounts.length}>

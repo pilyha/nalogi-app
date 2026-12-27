@@ -21,7 +21,7 @@ const HISTORY = 365 * DAY
 /** read again before the newest known operation: holds settle or disappear */
 const OVERLAP = 10 * DAY
 /** an account this many windows without a single operation is not asked further back */
-const EMPTY_LIMIT = 3
+export const EMPTY_LIMIT = 3
 const CALL_GAP = 61_000
 const INFO_GAP = 5 * 60_000
 const FRESH = 3600
@@ -145,7 +145,7 @@ export function windowsLeft(ids: string[], data: Record<string, MonoData>, now: 
   return n
 }
 
-const CODES: Record<number, string> = { 980: 'UAH', 840: 'USD', 978: 'EUR', 985: 'PLN' }
+export const CODES: Record<number, string> = { 980: 'UAH', 840: 'USD', 978: 'EUR', 985: 'PLN' }
 const TYPES: Record<string, string> = {
   black: 'Чёрная', white: 'Белая', platinum: 'Платиновая', iron: 'Железная', yellow: 'Детская', fop: 'ФОП', eAid: 'єПідтримка',
 }
