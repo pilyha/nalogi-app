@@ -90,9 +90,13 @@ function ConnectForm() {
       </label>
       <label className="field">
         Пароль шифрования
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="минимум 8 символов" autoComplete="new-password" />
+        {/* readable on purpose: a password field gets the app's own password, or an invented one, from the phone */}
+        <input value={password} onChange={(e) => setPassword(e.target.value)} placeholder="минимум 8 символов" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} />
       </label>
-      <p className="muted small">Запомни пароль: без него данные в GitHub не прочитать, и восстановить его нельзя.</p>
+      <p className="muted small">
+        Это не пароль приложения. Если синхронизация уже работает на другом устройстве, введи тот же пароль: он виден там в
+        этом же разделе. Если включаешь впервые, придумай и запомни: без него данные в GitHub не прочитать.
+      </p>
       {error && <p className="bad small">{error}</p>}
       <button type="button" className="btn primary" disabled={busy || !repo.trim() || !token.trim() || !password} onClick={submit}>
         {busy ? 'Подключаю…' : 'Включить синхронизацию'}
@@ -103,6 +107,7 @@ function ConnectForm() {
 
 export function SyncSettings() {
   const s = useSync()
+  const [shown, setShown] = useState(false)
   const cfg = getConfig()
   return (
     <section className="group">
@@ -113,6 +118,8 @@ export function SyncSettings() {
         <>
           <p className={`small ${s.kind === 'error' ? 'bad' : ''}`}>{syncLine(s)}</p>
           <p className="muted small">Репозиторий: {cfg.repo}</p>
+          {shown && <p className="small">Пароль шифрования: <code>{cfg.password}</code></p>}
+          <button type="button" className="btn" onClick={() => setShown(!shown)}>{shown ? 'Скрыть пароль шифрования' : 'Показать пароль шифрования'}</button>
           <ConflictBanner />
           <button type="button" className="btn" disabled={s.kind === 'syncing' || s.kind === 'conflict'} onClick={() => syncNow()}>
             Синхронизировать сейчас

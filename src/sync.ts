@@ -136,7 +136,7 @@ export async function unseal(env: Sealed, password: string): Promise<Uint8Array>
   try {
     return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data)))
   } catch {
-    throw new SyncError('Неверный пароль шифрования — он должен совпадать на всех устройствах')
+    throw new SyncError('Неверный пароль шифрования: он должен совпадать на всех устройствах. Посмотреть его можно там, где синхронизация уже работает: в настройках, в разделе «Синхронизация»')
   }
 }
 
@@ -372,7 +372,14 @@ export async function connect(cfg: SyncConfig) {
   await checkRepo(clean)
   // a wrong password should fail here, in the form, not later as a sync error
   const remote = await fetchRemote(clean)
-  if (remote) await decrypt(remote.env, clean.password)
+  if (remote) {
+    await decrypt(remote.env, clean.password).catch((e) => {
+      // phone keyboards like to add a space
+      clean.password = clean.password.trim()
+      if (clean.password === cfg.password) throw e
+      return decrypt(remote.env, clean.password)
+    })
+  }
   write(CONFIG_KEY, clean)
   write(ARCHIVE_KEY, null)
   setMeta({})
