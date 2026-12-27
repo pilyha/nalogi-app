@@ -66,6 +66,7 @@ function applyImport(current: AppData, { data, fileTime }: Incoming) {
   if (current.rates && (!next.rates || current.rates.fetchedAt > next.rates.fetchedAt)) next = { ...next, rates: current.rates }
   // a file from before spending categories says nothing about them
   if (!next.spending && current.spending) next = { ...next, spending: current.spending }
+  if (!next.hiddenAccounts && current.hiddenAccounts) next = { ...next, hiddenAccounts: current.hiddenAccounts }
   replaceData(next)
   refreshIfStale()
 }

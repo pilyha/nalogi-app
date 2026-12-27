@@ -137,6 +137,16 @@ export function link(bank: { hash: string }, account: Account) {
   apply()
 }
 
+/** Puts a bank account away from the list, or back.  Only the view changes: totals and spending stay. */
+export function setHidden(hash: string, yes: boolean) {
+  update((d) => {
+    const rest = (d.hiddenAccounts ?? []).filter((h) => h !== hash)
+    if (yes) rest.push(hash)
+    if (rest.length) d.hiddenAccounts = rest
+    else delete d.hiddenAccounts
+  })
+}
+
 export const unlink = (hash: string) => setLinks(links.filter((l) => l.hash !== hash))
 
 /** Keeps linked balances equal to the bank's after a refresh, a sync or an import. */

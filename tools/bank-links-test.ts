@@ -1,6 +1,7 @@
 // Checks how bank accounts are tied to the app's accounts, outside the browser.
 // Usage: npx tsx tools/bank-links-test.ts
-import { reconcile, type BankLink } from '../src/banks/links'
+import { reconcile, setHidden, type BankLink } from '../src/banks/links'
+import { getData, normalize } from '../src/store'
 import type { Account } from '../src/types'
 
 let failures = 0
@@ -30,6 +31,17 @@ same('two accounts with one name: no guess', reconcile(links, twins, bank(12.5))
 same('deleted account: nothing is written', reconcile(links, [cash], bank(12.5)), { links, changes: [] })
 same('rename is remembered', reconcile(links, [{ ...card, name: 'Карта Б' }], bank(10)).links[0].name, 'Карта Б')
 
+const before = getData().updatedAt ?? 0
+setHidden('h1', true)
+setHidden('h2', true)
+setHidden('h1', true)
+same('hidden accounts are kept once', getData().hiddenAccounts, ['h2', 'h1'])
+same('hiding is an edit, so other devices get it', (getData().updatedAt ?? 0) > before, true)
+same('and it survives saving and syncing', normalize(JSON.parse(JSON.stringify(getData()))).hiddenAccounts, ['h2', 'h1'])
+setHidden('h1', false)
+setHidden('h2', false)
+same('put back: nothing is left behind', 'hiddenAccounts' in getData(), false)
+same('a damaged list is ignored', normalize({ app: 'nalogi', years: {}, hiddenAccounts: [1, null, 'h3'] }).hiddenAccounts, ['h3'])
 
 console.log(failures ? `${failures} failure(s)` : 'all bank link checks passed')
 process.exit(failures ? 1 : 0)

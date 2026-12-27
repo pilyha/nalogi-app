@@ -93,4 +93,6 @@ export interface AppData {
   accounts: Account[]
   rates: Rates | null
   spending?: SpendingRules
+  /** bank accounts put away under «Скрытые счета», by the bank's stable id */
+  hiddenAccounts?: string[]
 }

@@ -67,6 +67,7 @@ export function normalize(raw: any): AppData {
   }
   if (!Object.keys(years).length) Object.assign(years, emptyData().years)
   const spending = normalizeRules(raw.spending)
+  const hidden = (Array.isArray(raw.hiddenAccounts) ? raw.hiddenAccounts : []).filter((x: unknown) => typeof x === 'string')
   return {
     app: 'nalogi',
     version: 1,
@@ -84,6 +85,7 @@ export function normalize(raw: any): AppData {
     })),
     rates: raw.rates?.usd && raw.rates?.eur && raw.rates?.pln ? raw.rates : null,
     ...(spending ? { spending } : {}),
+    ...(hidden.length ? { hiddenAccounts: hidden } : {}),
   }
 }
 

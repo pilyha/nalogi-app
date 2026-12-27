@@ -84,6 +84,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .card > .row:first-child, .card-head + .row, .quarter-income + .row { border-top: 0; }
 .row.tappable:active { opacity: 0.55; }
 .row > svg:last-child { color: var(--text3); flex: none; }
+.row[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
 .row-main { flex: 1; min-width: 0; }
 .row-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub { font-size: 13px; color: var(--text2); font-weight: 400; }

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   accountLabel, accountMonths, appAddress, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, signIn, signOut,
   sessionExpired, startLogin, useBanks, type ErsteAccount, type ErsteSession,
 } from '../banks/erste'
-import { link, unlink, useLinks } from '../banks/links'
+import { link, setHidden, unlink, useLinks } from '../banks/links'
 import { uid } from '../calc'
 import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
@@ -227,6 +227,40 @@ export function LinkSection({ account }: { account: { hash: string; currency: st
   )
 }
 
+/** Puts the account away from the list, or back. */
+export function HideButton({ hash, onDone }: { hash: string; onDone: () => void }) {
+  const hidden = !!useData().hiddenAccounts?.includes(hash)
+  const toggle = () => {
+    setHidden(hash, !hidden)
+    onDone()
+  }
+  return (
+    <>
+      <button type="button" className="btn" onClick={toggle}>{hidden ? 'Вернуть в список' : 'Скрыть счёт'}</button>
+      <p className="muted small">{hidden ? 'Счёт скрыт.' : 'Счёт уйдёт вниз, в «Скрытые счета».'} Итог и «Траты» от этого не меняются.</p>
+    </>
+  )
+}
+
+/** The bank's accounts, with the ones put away one tap below the others. */
+export function AccountRows<T extends { hash: string }>({ items, row }: { items: T[]; row: (item: T) => ReactNode }) {
+  const { hiddenAccounts = [] } = useData()
+  const [open, setOpen] = useState(false)
+  const hidden = items.filter((x) => hiddenAccounts.includes(x.hash))
+  return (
+    <>
+      {items.filter((x) => !hidden.includes(x)).map(row)}
+      {hidden.length > 0 && (
+        <button type="button" className="row tappable" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <div className="row-main"><div className="row-sub">Скрытые счета: {hidden.length}</div></div>
+          {Icons.chevron}
+        </button>
+      )}
+      {open && hidden.map(row)}
+    </>
+  )
+}
+
 function AccountSheet({ session, account, onClose }: { session: ErsteSession; account: ErsteAccount; onClose: () => void }) {
   const s = useBanks()
   const data = s.data[account.hash]
@@ -239,6 +273,7 @@ function AccountSheet({ session, account, onClose }: { session: ErsteSession; ac
   return (
     <Sheet title={accountLabel(account)} onClose={onClose}>
       <LinkSection account={{ hash: account.hash, currency: account.currency, label: accountLabel(account), balance: data?.balance?.amount ?? null }} />
+      <HideButton hash={account.hash} onDone={onClose} />
       <div className="btn-row">
         <button type="button" className="btn ghost" aria-label="Предыдущий месяц" disabled={i < 0 || i >= months.length - 1} onClick={() => setMonth(months[i + 1])}>‹</button>
         <p className="label center">{monthTitle(month)}</p>
@@ -287,7 +322,7 @@ export function BankCard() {
           </IconButton>
         }
       >
-        {s.session.accounts.map((a) => {
+        <AccountRows items={s.session.accounts} row={(a) => {
           const d = s.data[a.hash]
           const linked = accounts.find((x) => x.id === links.find((l) => l.hash === a.hash)?.accountId)
           return (
@@ -306,7 +341,7 @@ export function BankCard() {
               {Icons.chevron}
             </button>
           )
-        })}
+        }} />
         {expired && <p className="bad small">Доступ к банку закончился: войди заново в настройках, раздел «Банки».</p>}
         {s.error && <p className="bad small">{s.error}</p>}
       </Card>

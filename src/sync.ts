@@ -222,6 +222,7 @@ function fingerprint(d: AppData) {
     })),
     accounts: d.accounts.map((a) => [a.name, a.currency, a.balance, a.kind ?? 'bank']),
     spending: [sorted(d.spending?.ops), sorted(d.spending?.merchants)],
+    hidden: [...(d.hiddenAccounts ?? [])].sort(),
   })
 }
 

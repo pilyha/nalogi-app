@@ -5,7 +5,7 @@ import { connectMono, disconnectMono, monoItems, refreshMono, rowDate, useMono, 
 import { dateTime } from '../format'
 import { useData } from '../store'
 import { KeyChange, MonoKeyForm, type BankKeys } from './BankKeys'
-import { LinkSection, amount, dayMonth, monthTitle } from './BankPanel'
+import { AccountRows, HideButton, LinkSection, amount, dayMonth, monthTitle } from './BankPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
 /** The Monobank part of «Банки» in settings. */
@@ -46,6 +46,7 @@ function MonoSheet({ item, onClose }: { item: MonoItem; onClose: () => void }) {
   return (
     <Sheet title={item.label} onClose={onClose}>
       <LinkSection account={item} />
+      <HideButton hash={item.hash} onDone={onClose} />
       <div className="btn-row">
         <button type="button" className="btn ghost" aria-label="Предыдущий месяц" disabled={i < 0 || i >= months.length - 1} onClick={() => setMonth(months[i + 1])}>‹</button>
         <p className="label center">{monthTitle(month)}</p>
@@ -76,8 +77,7 @@ export function MonoCard() {
   if (!settings || !m.saved) return null
 
   const items = monoItems(m.saved)
-    .map((item) => ({ item, linked: accounts.find((a) => a.id === links.find((l) => l.hash === item.hash)?.accountId) }))
-  const opened = items.find(({ item }) => item.hash === open)?.item
+  const opened = items.find((item) => item.hash === open)
 
   return (
     <>
@@ -85,16 +85,19 @@ export function MonoCard() {
         title="Mono"
         aside={<IconButton label="Обновить Mono" onClick={refreshMono}><span className={m.busy ? 'spin' : ''}>{Icons.refresh}</span></IconButton>}
       >
-        {items.map(({ item, linked }) => (
-          <button type="button" key={item.hash} className="row tappable" onClick={() => setOpen(item.hash)}>
-            <div className="row-main">
-              <div className="row-title">{linked?.name ?? item.label}</div>
-              {!linked && <div className="row-sub">не учтён в итоге</div>}
-            </div>
-            <div className={`row-value ${item.balance < 0 ? 'neg' : ''}`}>{amount(item.balance, item.currency)}</div>
-            {Icons.chevron}
-          </button>
-        ))}
+        <AccountRows items={items} row={(item) => {
+          const linked = accounts.find((a) => a.id === links.find((l) => l.hash === item.hash)?.accountId)
+          return (
+            <button type="button" key={item.hash} className="row tappable" onClick={() => setOpen(item.hash)}>
+              <div className="row-main">
+                <div className="row-title">{linked?.name ?? item.label}</div>
+                {!linked && <div className="row-sub">не учтён в итоге</div>}
+              </div>
+              <div className={`row-value ${item.balance < 0 ? 'neg' : ''}`}>{amount(item.balance, item.currency)}</div>
+              {Icons.chevron}
+            </button>
+          )
+        }} />
         <p className="muted small">
           Обновлено {dateTime(m.saved.at)}
           {m.left > 0 ? `. Загружаю операции: ещё около ${m.left} мин, пока приложение открыто` : ''}
