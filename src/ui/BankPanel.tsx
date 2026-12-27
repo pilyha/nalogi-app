@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
-  accountLabel, accountMonths, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, signIn, signOut,
+  accountLabel, accountMonths, appAddress, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, signIn, signOut,
   sessionExpired, startLogin, useBanks, type ErsteAccount, type ErsteSession,
 } from '../banks/erste'
 import { link, unlink, useLinks } from '../banks/links'
@@ -68,6 +68,12 @@ function ErsteConnect() {
           Войди в банк на его странице и подтверди доступ. Если после этого браузер не вернулся в приложение, а показал ошибку
           или пустую страницу, скопируй адрес той страницы целиком и вставь сюда.
         </p>
+        {s.pending.redirect !== appAddress() && (
+          <p className="muted small">
+            Сейчас банк вернёт тебя не сюда, а на {s.pending.redirect}, и адрес придётся вставить вручную. Чтобы он возвращал
+            сюда, добавь {appAddress()} в Redirect URLs своего приложения в Enable Banking.
+          </p>
+        )}
         <a className="btn primary" href={s.pending.url} target="_blank" rel="noreferrer">Открыть вход в банк</a>
         <label className="field">
           Адрес страницы после входа
@@ -120,7 +126,8 @@ function OwnCopy() {
         <summary>Как создать свою копию</summary>
         <ol className="small">
           <li>Заведи аккаунты на <a href="https://github.com/signup" target="_blank" rel="noreferrer">GitHub</a> и <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Cloudflare</a>.</li>
-          <li>Нажми кнопку ниже, войди в Cloudflare и разреши ему доступ к GitHub.</li>
+          <li>Нажми кнопку ниже, войди в Cloudflare и разреши ему доступ к GitHub. Если GitHub спросит куда, выбери свой личный аккаунт, а не организацию, и <b>Only select repositories</b>.</li>
+          <li>Если после этого открылся список репозиториев, а не форма, вернись сюда и нажми кнопку ещё раз. В поле <b>Git account</b> выбери тот же аккаунт.</li>
           <li>В поле <b>APP_PASSWORD</b> придумай пароль приложения: не короче 12 символов. Остальное не меняй и запусти создание.</li>
           <li>Когда всё закончится, открой адрес вида <b>nalogi-banks.имя.workers.dev</b> и поставь его на экран «Домой».</li>
           <li>Там введи пароль в «Настройки → Банки» и добавь ключи банков. Данные отсюда перенеси через «Резервная копия (JSON)» и импорт.</li>
