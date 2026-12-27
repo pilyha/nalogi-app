@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { startArchive } from './banks/archive'
 import { initBanks } from './banks/erste'
 import { startLinks } from './banks/links'
 import { initMono } from './banks/mono'
@@ -45,6 +46,7 @@ export function App() {
       update((d) => ensureYear(d, now), { touch: false })
     }
     refreshIfStale()
+    startArchive() // before the banks: they first take what other devices have loaded
     startAutoSync()
     startLinks()
     initBanks()

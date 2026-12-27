@@ -14,6 +14,8 @@ const same = (label: string, got: unknown, want: unknown) => {
 const account = (n: number, currency: string) => ({ uid: `uid${n}`, hash: `h${n}`, iban: `PL0000000000000000000000000${n}`, currency, product: 'Тест' })
 const kept = new Map<string, string>([
   ['nalogi-banks-v1', JSON.stringify({ workerUrl: '', secret: '' })],
+  // the first kept day is further back than the bank gives without a fresh login
+  ['nalogi-ops-since-v1', '2020-01-01'],
   ['nalogi-erste-session-v1', JSON.stringify({ id: 's', bank: 'Тест', validUntil: '', createdAt: 1, accounts: [account(1, 'PLN'), account(2, 'USD'), account(3, 'EUR')] })],
 ])
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) } })
@@ -38,22 +40,22 @@ const rows = { transactions: [{ entry_reference: 'r1', status: 'BOOK', booking_d
 const failure = (code: string, status = 400): [number, unknown] => [status, { error: code, message: 'x' }]
 const day = (back: number) => new Date(Date.now() - back * 86400_000).toISOString().slice(0, 10)
 
-// account 1 works, 2 can't give the whole history, 3 is limited
+// account 1 works, 2 can't give the first days, 3 is limited
 bank = (path) => {
   if (path.startsWith('uid3')) return failure('ASPSP_RATE_LIMIT_EXCEEDED', 429)
   if (path.includes('balances')) return [200, balance]
-  if (path.startsWith('uid2') && path.includes('longest')) return failure('ASPSP_ERROR')
+  if (path.startsWith('uid2') && path.includes('2020-01-01')) return failure('ASPSP_ERROR')
   return [200, path.startsWith('uid2') ? { transactions: [] } : rows]
 }
-same('balance first; recent days when the whole history fails; a limited account is asked once', await refresh(), [
-  'uid1/balances', 'uid1/transactions?strategy=longest', 'uid2/balances', 'uid2/transactions?strategy=longest', `uid2/transactions?date_from=${day(89)}`, 'uid3/balances',
+same('balance first; recent days when the first kept day is refused; a limited account is asked once', await refresh(), [
+  'uid1/balances', 'uid1/transactions?date_from=2020-01-01', 'uid2/balances', 'uid2/transactions?date_from=2020-01-01', `uid2/transactions?date_from=${day(89)}`, 'uid3/balances',
 ])
 same('one short message', getBanks().error, '·0003: Банк ограничил число запросов, попробуй часов через 6')
 same('operations and times are stored', ['h1', 'h2', 'h3'].map((h) => [getBanks().data[h].booked.length, !!getBanks().data[h].balanceAt, !!getBanks().data[h].fetchedAt]), [[1, true, true], [0, true, true], [0, false, false]])
 bank = (path) => (path.includes('balances') ? [200, balance] : [200, rows])
 same('an account without the whole history is marked', ['h1', 'h2'].map((h) => !!getBanks().data[h].recentOnly), [false, true])
 same('next time only new days, the failed account from the start', await refresh(), [
-  'uid1/balances', `uid1/transactions?date_from=${day(10)}`, 'uid2/balances', `uid2/transactions?date_from=${day(89)}`, 'uid3/balances', 'uid3/transactions?strategy=longest',
+  'uid1/balances', `uid1/transactions?date_from=${day(10)}`, 'uid2/balances', `uid2/transactions?date_from=${day(10)}`, 'uid3/balances', 'uid3/transactions?date_from=2020-01-01',
 ])
 same('no error left', getBanks().error, null)
 bank = () => failure('ASPSP_RATE_LIMIT_EXCEEDED', 429)

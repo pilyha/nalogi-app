@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react'
+import { historySince, takeShared } from './history'
 
 /*
  * Erste Bank Polska through Enable Banking, by way of our Cloudflare Worker
  * (worker/), which holds the Enable Banking key and normally serves this app too.
- * Everything here stays on this device: the bank session in localStorage,
- * the operations in IndexedDB (full history can outgrow localStorage).
+ * The bank session stays on this device, in localStorage.  The operations are in
+ * IndexedDB (they can outgrow localStorage); archive.ts shares them between devices.
  *
  * Operations are stored as the bank sent them; the view the app shows is built
  * when reading, so a mapping fix never needs the bank again.
@@ -17,9 +18,9 @@ const COUNTRY = 'PL'
 const BANK_PATTERN = /erste/i
 /** banks allow about 4 background fetches a day per account */
 const AUTO_REFRESH_GAP = 6 * 3600_000
-/** what banks give without a new login, and what is asked for when the whole history fails */
+/** what banks give without a new login, and what is asked for when more than that fails */
 const RECENT_DAYS = 89
-/** re-read this many days before the newest stored operation: late bookings */
+/** re-read this many days before the last fetch: late bookings */
 const OVERLAP_DAYS = 10
 const BALANCE_ORDER = ['ITAV', 'CLAV', 'XPCD', 'ITBD', 'CLBD', 'OPAV', 'OPBD']
 
@@ -111,9 +112,9 @@ export interface AccountData {
   fetchedAt?: number
   /** last attempt, successful or not: the bank counts both */
   attemptedAt?: number
-  /** a full-history fetch ran to its last page; until then every fetch asks for the longest period */
+  /** a fetch from the first kept day (history.ts) ran to its last page; until then every fetch starts there */
   historyComplete?: boolean
-  /** the whole history failed, so only the recent days were read */
+  /** the bank refused the first days, so only the recent ones were read */
   recentOnly?: boolean
 }
 
@@ -200,7 +201,7 @@ export const subscribeBanks = (l: () => void) => {
 export const getBanks = () => state
 export const useBanks = () => useSyncExternalStore(subscribeBanks, () => state)
 
-async function saveAccount(data: AccountData) {
+export async function saveAccount(data: AccountData) {
   setState({ data: { ...state.data, [data.hash]: data } })
   try {
     await dbRequest('readwrite', (s) => s.put(data))
@@ -428,8 +429,9 @@ export async function finishLogin(address: string): Promise<void> {
     write(SESSION_KEY, session)
     write(PENDING_KEY, null)
     setState({ session, pending: null })
-    // the bank opens the full history only for a short while after a login
-    await refreshAccounts(session, { full: true })
+    await takeShared()
+    // the bank opens days further back only for a short while after a login
+    await refreshAccounts(session, { afterLogin: true })
   })
 }
 
@@ -457,7 +459,7 @@ function txKey(t: RawTx): string {
   return `h:${fnv1a(JSON.stringify([t.booking_date, t.value_date, t.transaction_amount, t.credit_debit_indicator, t.remittance_information, t.creditor?.name, t.debtor?.name]))}`
 }
 
-const rawDate = (t: RawTx) => t.booking_date ?? t.value_date ?? t.transaction_date ?? ''
+export const rawDate = (t: RawTx) => t.booking_date ?? t.value_date ?? t.transaction_date ?? ''
 
 function toTx(stored: StoredTx, account: ErsteAccount, ownIbans: Set<string>): BankTx {
   const t = stored.raw
@@ -480,6 +482,8 @@ function toTx(stored: StoredTx, account: ErsteAccount, ownIbans: Set<string>): B
     mcc: t.merchant_category_code ?? null,
   }
 }
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 function daysBefore(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`)
@@ -505,17 +509,24 @@ const rank = (type?: string) => {
 
 const emptyAccount = (hash: string): AccountData => ({ hash, booked: [], pending: [] })
 
-async function fetchTransactions(account: ErsteAccount, full: boolean) {
-  let data: AccountData = { ...(state.data[account.hash] ?? emptyAccount(account.hash)) }
-  if (full) data.historyComplete = false
+/** Without the days before the first kept one. */
+export function dropOldBookings(d: AccountData, since: string): AccountData {
+  const booked = d.booked.filter((s) => (rawDate(s.raw) || since) >= since)
+  return booked.length === d.booked.length ? d : { ...d, booked }
+}
 
-  let recentOnly = !!data.historyComplete && data.recentOnly
-  let query = new URLSearchParams()
-  const newest = data.booked.map((s) => rawDate(s.raw)).filter(Boolean).sort().pop()
-  const longest = !data.historyComplete
-  const recent = daysBefore(new Date().toISOString().slice(0, 10), RECENT_DAYS)
-  if (longest) query.set('strategy', 'longest')
-  else query.set('date_from', newest ? daysBefore(newest, OVERLAP_DAYS) : recent)
+async function fetchTransactions(account: ErsteAccount, afterLogin: boolean) {
+  let data: AccountData = { ...(state.data[account.hash] ?? emptyAccount(account.hash)) }
+  // everything up to the last fetch is here, unless the bank refused the first days
+  const known = data.historyComplete && data.fetchedAt && !(afterLogin && data.recentOnly) ? data.fetchedAt : null
+  if (!known) data.historyComplete = false
+
+  let recentOnly = !!known && data.recentOnly
+  const since = historySince()
+  const recent = daysBefore(isoDay(Date.now()), RECENT_DAYS)
+  const newDays = known ? daysBefore(isoDay(known), OVERLAP_DAYS) : since
+  const from = newDays > since ? newDays : since
+  let query = new URLSearchParams({ date_from: from })
 
   const booked = new Map(data.booked.map((s) => [s.key, s]))
   const pending: StoredTx[] = []
@@ -526,8 +537,8 @@ async function fetchTransactions(account: ErsteAccount, full: boolean) {
     if (continuation) query.set('continuation_key', continuation)
     const ask = () => call<{ transactions?: RawTx[]; continuation_key?: string | null }>(`/accounts/${account.uid}/transactions?${query}`)
     const page: Awaited<ReturnType<typeof ask>> = await ask().catch((e) => {
-      // some accounts can't give the whole history at once: take the recent part
-      if (!longest || continuation || !(e instanceof BankError) || e.code !== 'ASPSP_ERROR') throw e
+      // days that far back need a fresh login: take the recent part
+      if (from >= recent || continuation || !(e instanceof BankError) || e.code !== 'ASPSP_ERROR') throw e
       query = new URLSearchParams({ date_from: recent })
       recentOnly = true
       return ask()
@@ -540,12 +551,14 @@ async function fetchTransactions(account: ErsteAccount, full: boolean) {
       if (raw.status === 'BOOK') booked.set(stored.key, stored)
       else pending.push(stored)
     }
+    // operations of another device may have come in meanwhile
+    for (const s of state.data[account.hash]?.booked ?? []) if (!booked.has(s.key)) booked.set(s.key, s)
     // keep every page as it arrives: the bank may refuse the next call
     data = { ...data, booked: [...booked.values()] }
     await saveAccount(data)
     continuation = page.continuation_key ?? null
   } while (continuation)
-  await saveAccount({ ...data, pending, fetchedAt: Date.now(), historyComplete: data.historyComplete || longest, recentOnly })
+  await saveAccount({ ...data, pending, fetchedAt: Date.now(), historyComplete: true, recentOnly })
 }
 
 async function fetchBalance(account: ErsteAccount) {
@@ -557,17 +570,17 @@ async function fetchBalance(account: ErsteAccount) {
 const rateLimited = (e: unknown) => e instanceof BankError && (e.status === 429 || e.code === 'ASPSP_RATE_LIMIT_EXCEEDED')
 
 /** Balance, then operations, account by account; an account the bank has limited is not asked again. */
-async function refreshAccounts(session: ErsteSession, { full = false, force = false } = {}) {
+async function refreshAccounts(session: ErsteSession, { afterLogin = false, force = false } = {}) {
   // reason -> what failed, so one reason is told once
   const failed = new Map<string, Set<string>>()
   const due = session.accounts.filter((account) => {
     const d = state.data[account.hash]
     const last = Math.max(d?.attemptedAt ?? 0, d?.fetchedAt ?? 0)
-    return full || force || !last || Date.now() - last >= AUTO_REFRESH_GAP
+    return afterLogin || force || !last || Date.now() - last >= AUTO_REFRESH_GAP
   })
   for (const account of due) {
     await saveAccount({ ...(state.data[account.hash] ?? emptyAccount(account.hash)), attemptedAt: Date.now() })
-    for (const task of [() => fetchBalance(account), () => fetchTransactions(account, full)]) {
+    for (const task of [() => fetchBalance(account), () => fetchTransactions(account, afterLogin)]) {
       try {
         await task()
       } catch (e) {
@@ -601,6 +614,9 @@ export async function disconnectErste() {
 /* ---------- start-up ---------- */
 
 let started = false
+let kept = () => {}
+/** the operations kept on this device are in the state */
+export const ersteStored = new Promise<void>((ok) => (kept = ok))
 
 /**
  * Called once when the app opens: loads the stored operations, finishes a bank
@@ -613,10 +629,11 @@ export async function initBanks() {
   const checked = checkSignIn()
   try {
     const stored = await dbRequest<AccountData[]>('readonly', (s) => s.getAll())
-    setState({ data: Object.fromEntries(stored.map((d) => [d.hash, d])) })
+    setState({ data: Object.fromEntries(stored.map((d) => [d.hash, dropOldBookings(d, historySince())])) })
   } catch {
     setState({ warning: 'Хранилище операций недоступно: банк будет скачиваться при каждом запуске' })
   }
+  kept()
 
   await checked
 
@@ -633,7 +650,12 @@ export async function initBanks() {
   }
 
   const session = state.session
-  if (session && state.settings) await run('refresh', () => refreshAccounts(session))
+  if (session && state.settings) {
+    await run('refresh', async () => {
+      await takeShared()
+      await refreshAccounts(session)
+    })
+  }
 }
 
 /* ---------- helpers for the UI ---------- */

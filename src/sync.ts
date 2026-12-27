@@ -17,6 +17,8 @@ import type { AppData } from './types'
 
 const CONFIG_KEY = 'nalogi-sync-v1'
 const META_KEY = 'nalogi-sync-meta-v1'
+/** what banks/archive.ts remembers about its files; useless with another repo */
+export const ARCHIVE_KEY = 'nalogi-sync-ops-v1'
 const FILE = 'nalogi.enc.json'
 const ITERATIONS = 250_000
 
@@ -32,13 +34,16 @@ interface Meta {
   at?: number
 }
 
-interface Envelope {
-  app: 'nalogi-sync'
-  v: 1
-  updatedAt: number
+export interface Sealed {
   salt: string
   iv: string
   data: string
+}
+
+interface Envelope extends Sealed {
+  app: 'nalogi-sync'
+  v: 1
+  updatedAt: number
 }
 
 export type SyncState =
@@ -118,36 +123,42 @@ async function deriveKey(password: string, salt: Uint8Array) {
   return key
 }
 
-export async function encrypt(data: AppData, password: string, salt?: Uint8Array): Promise<Envelope> {
-  const s = salt ?? crypto.getRandomValues(new Uint8Array(16))
+/** `salt` of an earlier file saves deriving the key again. */
+export async function seal(plain: Uint8Array, password: string, salt?: string): Promise<Sealed> {
+  const s = salt ? unb64(salt) : crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const key = await deriveKey(password, s)
-  const plain = new TextEncoder().encode(JSON.stringify(data))
-  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain)
-  return { app: 'nalogi-sync', v: 1, updatedAt: data.updatedAt ?? 0, salt: b64(s), iv: b64(iv), data: b64(cipher) }
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await deriveKey(password, s), plain)
+  return { salt: b64(s), iv: b64(iv), data: b64(cipher) }
 }
 
-export async function decrypt(env: Envelope, password: string): Promise<AppData> {
+export async function unseal(env: Sealed, password: string): Promise<Uint8Array> {
   const key = await deriveKey(password, unb64(env.salt))
-  let plain: ArrayBuffer
   try {
-    plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data))
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.data)))
   } catch {
     throw new SyncError('Неверный пароль шифрования — он должен совпадать на всех устройствах')
   }
-  return normalize(JSON.parse(new TextDecoder().decode(plain)))
+}
+
+export async function encrypt(data: AppData, password: string, salt?: string): Promise<Envelope> {
+  const sealed = await seal(new TextEncoder().encode(JSON.stringify(data)), password, salt)
+  return { app: 'nalogi-sync', v: 1, updatedAt: data.updatedAt ?? 0, ...sealed }
+}
+
+export async function decrypt(env: Envelope, password: string): Promise<AppData> {
+  return normalize(JSON.parse(new TextDecoder().decode(await unseal(env, password))))
 }
 
 /* ---------- GitHub ---------- */
 
-class SyncError extends Error {}
+export class SyncError extends Error {}
 
-function api(cfg: SyncConfig, path: string, init: RequestInit = {}) {
+export function api(cfg: SyncConfig, path: string, init: RequestInit = {}, accept = 'application/vnd.github+json') {
   return fetch(`https://api.github.com/repos/${cfg.repo}${path}`, {
     ...init,
     cache: 'no-store',
     headers: {
-      Accept: 'application/vnd.github+json',
+      Accept: accept,
       Authorization: `Bearer ${cfg.token}`,
       'X-GitHub-Api-Version': '2022-11-28',
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -155,7 +166,7 @@ function api(cfg: SyncConfig, path: string, init: RequestInit = {}) {
   })
 }
 
-function explain(status: number): SyncError {
+export function explain(status: number): SyncError {
   if (status === 401) return new SyncError('GitHub не принял токен — возможно, он истёк. Создай новый и подключи заново.')
   if (status === 403) return new SyncError('У токена нет прав на запись в репозиторий (нужно Contents: Read and write).')
   if (status === 404) return new SyncError('Репозиторий не найден, или у токена нет к нему доступа.')
@@ -185,7 +196,7 @@ async function fetchRemote(cfg: SyncConfig): Promise<{ env: Envelope; sha: strin
 
 /** Uploads; returns the new sha, or null when someone else uploaded first. */
 async function upload(cfg: SyncConfig, data: AppData, sha: string | undefined, salt?: string): Promise<string | null> {
-  const env = await encrypt(data, cfg.password, salt ? unb64(salt) : undefined)
+  const env = await encrypt(data, cfg.password, salt)
   const res = await api(cfg, `/contents/${FILE}`, {
     method: 'PUT',
     body: JSON.stringify({
@@ -221,6 +232,18 @@ function adopt(remote: AppData) {
   replaceData({ ...remote, rates })
 }
 
+function failed(e: any): SyncState {
+  if (e instanceof SyncError) return { kind: 'error', message: e.message }
+  if (e instanceof TypeError && /fetch|load failed|network/i.test(e.message)) return { kind: 'offline' }
+  return { kind: 'error', message: e?.message ?? String(e) }
+}
+
+let alsoSync: (() => Promise<void>) | null = null
+/** More to keep in step after the main file: the banks' operations (banks/archive.ts). */
+export const setAlsoSync = (f: () => Promise<void>) => {
+  alsoSync = f
+}
+
 let running: Promise<void> | null = null
 let again = false
 
@@ -234,6 +257,11 @@ export function syncNow(): Promise<void> {
       do {
         again = false
         await syncOnce()
+        if (state.kind === 'idle' || state.kind === 'conflict') {
+          await alsoSync?.().catch((e) => {
+            if (state.kind === 'idle') setState(failed(e))
+          })
+        }
       } while (again)
     } finally {
       running = null
@@ -304,10 +332,8 @@ async function syncOnce(retries = 2): Promise<void> {
       return done(localAt)
     }
     done(meta.base ?? remoteAt)
-  } catch (e: any) {
-    if (e instanceof SyncError) setState({ kind: 'error', message: e.message })
-    else if (e instanceof TypeError && /fetch|load failed|network/i.test(e.message)) setState({ kind: 'offline' })
-    else setState({ kind: 'error', message: e?.message ?? String(e) })
+  } catch (e) {
+    setState(failed(e))
   }
 }
 
@@ -348,6 +374,7 @@ export async function connect(cfg: SyncConfig) {
   const remote = await fetchRemote(clean)
   if (remote) await decrypt(remote.env, clean.password)
   write(CONFIG_KEY, clean)
+  write(ARCHIVE_KEY, null)
   setMeta({})
   setState({ kind: 'idle' })
   await syncNow()
@@ -356,6 +383,7 @@ export async function connect(cfg: SyncConfig) {
 export function disconnect() {
   write(CONFIG_KEY, null)
   write(META_KEY, null)
+  write(ARCHIVE_KEY, null)
   setState({ kind: 'off' })
 }
 

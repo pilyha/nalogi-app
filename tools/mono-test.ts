@@ -3,7 +3,7 @@
 // Usage: npx tsx tools/mono-test.ts
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { addPage, monoItems, nextWindow, rowDate, windowsLeft, type MonoData, type MonoRow } from '../src/banks/mono'
+import { addPage, dropOld, monoItems, nextWindow, rowDate, startOf, windowsLeft, type MonoData, type MonoRow } from '../src/banks/mono'
 import worker from '../worker/src/index'
 
 let failures = 0
@@ -86,39 +86,66 @@ answer403 = false
 
 let data: Record<string, MonoData> = {}
 let requests = 0
+const START = NOW - 365 * DAY
+const card = [{ id: ACCOUNT, balance: 5, at: NOW }]
 while (requests < 40) {
-  const next = nextWindow([ACCOUNT], data, NOW)
+  const next = nextWindow(card, data, NOW, START)
   if (!next) break
   const page = await call(`/mono/statement/${ACCOUNT}/${next.window.from}/${next.window.to}`)
-  data = { [ACCOUNT]: addPage(data[ACCOUNT] ?? { id: ACCOUNT, rows: [] }, next.window, page.body) }
+  data = { [ACCOUNT]: { ...addPage(data[ACCOUNT] ?? { id: ACCOUNT, rows: [] }, next.window, page.body), balance: 5 } }
   requests++
 }
 same('pages of 500: every operation once', [data[ACCOUNT].rows.length, new Set(data[ACCOUNT].rows.map((r) => r.id)).size], [1200, 1200])
 same('newest first', data[ACCOUNT].rows[0].id, 'op0')
 same('three pages, then three empty windows, then it stops', requests, 6)
-same('nothing is left', windowsLeft([ACCOUNT], data, NOW), 0)
+same('nothing is left', windowsLeft(card, data, NOW, START), 0)
 same('a window never exceeds 31 days', seen.every((u) => {
   const m = /([0-9]+)[/]([0-9]+)$/.exec(u)
   return !m || +m[2] - +m[1] <= 31 * DAY
 }), true)
 
+const a = { id: 'a', balance: 5, at: NOW }
 const loaded: MonoData = {
-  id: 'a', from: NOW - 400 * DAY, to: NOW - 2 * DAY, rows: [
+  id: 'a', balance: 5, from: NOW - 400 * DAY, to: NOW - 2 * DAY, rows: [
     { id: 'hold-gone', time: NOW - 3 * DAY, amount: -5, hold: true },
     { id: 'hold-same', time: NOW - 4 * DAY, amount: -6, hold: true },
     { id: 'hold-old', time: NOW - 60 * DAY, amount: -7, hold: true },
     { id: 'done', time: NOW - 5 * DAY, amount: -8 },
   ],
 }
-const again = nextWindow(['a'], { a: loaded }, NOW)!
+const again = nextWindow([a], { a: loaded }, NOW, START)!
 same('a later visit reads the last days again', again.window, { from: NOW - 12 * DAY, to: NOW, end: NOW })
 const merged = addPage(loaded, again.window, [{ id: 'new', time: NOW - DAY, amount: -1 }, { id: 'hold-same', time: NOW - 4 * DAY, amount: -6 }])
 same('cancelled hold goes, settled one is updated, the rest stays', merged.rows.map((r) => [r.id, !!r.hold]),
   [['new', false], ['hold-same', false], ['done', false], ['hold-old', true]])
-same('up to date afterwards', nextWindow(['a'], { a: merged }, NOW), null)
-const away = nextWindow(['a'], { a: { ...loaded, to: NOW - 100 * DAY } }, NOW)!
+same('up to date afterwards', nextWindow([a], { a: merged }, NOW, START), null)
+const away = nextWindow([a], { a: { ...loaded, to: NOW - 100 * DAY } }, NOW, START)!
 same('after a long break the gap is read in order', away.window.to, NOW - 80 * DAY)
-same('recent days of every account come before old history', nextWindow(['a', 'b'], { a: { id: 'a', rows: [], from: NOW - 30 * DAY, to: NOW } }, NOW)!.id, 'b')
+same('recent days of every account come before old history', nextWindow([a, { id: 'b', balance: 0, at: NOW }], { a: { id: 'a', rows: [], from: NOW - 30 * DAY, to: NOW } }, NOW, START)!.id, 'b')
+
+// the first load goes back to the first kept day and no further
+const since = '2026-10-01'
+const start = startOf(since)
+const today = Date.UTC(2026, 11, 27, 12) / 1000
+let fresh: Record<string, MonoData> = {}
+const asked: [number, number][] = []
+same('about three requests an account', windowsLeft([a], fresh, today, start), 3)
+for (let next = nextWindow([a], fresh, today, start); next && asked.length < 20; next = nextWindow([a], fresh, today, start)) {
+  asked.push([next.window.from, next.window.to])
+  const row = { id: `r${asked.length}`, time: next.window.to - 60, amount: -1 }
+  fresh = { a: { ...addPage(fresh.a ?? { id: 'a', rows: [] }, next.window, [row]), balance: 5 } }
+}
+same('three requests, the last one stops at 1 October', [asked.length, asked[2][0], fresh.a.from], [3, start, start])
+same('that moment is still September in Kyiv, a second later in summer time it is not', [start, start + 1].map((time) => rowDate({ id: '', amount: 0, time })), ['2026-09-30', '2026-10-01'])
+same('nothing is asked while the balance stays the same', nextWindow([a], fresh, today + 6 * 3600, start), null)
+same('a changed balance asks for the new days only', nextWindow([{ ...a, balance: 4, at: today + 6 * 3600 }], fresh, today + 6 * 3600, start)!.window.from, today - 10 * DAY)
+same('a balance older than the operations asks for nothing', nextWindow([{ ...a, balance: 4, at: today - 60 }], fresh, today + 6 * 3600, start), null)
+same('once a day every account is read', nextWindow([a], fresh, today + 25 * 3600, start)!.id, 'a')
+const old = dropOld({ id: 'a', from: today - 300 * DAY, to: today, rows: [{ id: 'n', time: today, amount: 1 }, { id: 'o', time: start - 60, amount: 1 }] }, since)
+same('days before the first kept one are dropped', [old.from, old.rows.map((r) => r.id)], [start, ['n']])
+const apart = addPage({ id: 'a', from: today - 90 * DAY, to: today - 60 * DAY, rows: [] }, { from: today - 30 * DAY, to: today, end: today }, [])
+same('a window that does not touch the known days does not hide the gap', [apart.from, apart.to], [today - 30 * DAY, today])
+
 same('the day is Kyiv\'s', rowDate({ id: '', amount: 0, time: Date.UTC(2026, 11, 24, 22, 30) / 1000 }), '2026-12-25')
 
 fake.close()

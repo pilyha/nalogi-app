@@ -1,13 +1,16 @@
 import { useSyncExternalStore } from 'react'
 import { BankError, call, getBanks, subscribeBanks } from './erste'
+import { historySince, takeShared } from './history'
 
 /*
  * Monobank through our Cloudflare Worker, which holds the personal token.
  *
  * Balances of every card, FOP account and jar come in one call.  Operations come
  * one call a minute, at most 31 days and 500 rows each, so they are fetched one
- * window at a time while the app is open: recent days first, then further back.
- * Rows are kept as Monobank sent them, on this device only.
+ * window at a time while the app is open: recent days first, then back to the first
+ * day kept (history.ts).  After that an account is asked only for new days, and
+ * only when its balance has changed or a day has passed.
+ * Rows are kept as Monobank sent them; archive.ts shares them between devices.
  */
 
 const STATE_KEY = 'nalogi-mono-v1'
@@ -16,15 +19,16 @@ const DAY = 86400
 /** a window well inside Monobank's limit of 31 days and 1 hour */
 const WINDOW = 30 * DAY
 const PAGE = 500
-/** history to load, days back */
-const HISTORY = 365 * DAY
 /** read again before the newest known operation: holds settle or disappear */
 const OVERLAP = 10 * DAY
 /** an account this many windows without a single operation is not asked further back */
 export const EMPTY_LIMIT = 3
 const CALL_GAP = 61_000
 const INFO_GAP = 5 * 60_000
-const FRESH = 3600
+/** an account whose balance stays the same is still read this often */
+const FRESH = DAY
+/** operations read this recently belong to the balance the bank shows now */
+const SAME_VISIT = 3600
 
 export interface MonoAccount {
   id: string
@@ -67,6 +71,8 @@ export interface MonoData {
   empty?: number
   /** a window whose first page was full: the rest of it comes next */
   partial?: Window
+  /** the account's balance when its operations were last read to the end */
+  balance?: number
 }
 
 export interface Window {
@@ -93,20 +99,30 @@ export interface MonoState {
 
 /* ---------- pure logic, see tools/mono-test.ts ---------- */
 
+/** `at`: when the bank told this balance, unix seconds */
+type Asked = Pick<MonoAccount, 'id' | 'balance'> & { at: number }
+
+/** The moment to load from: just before the first kept day begins in Kyiv, whichever time it keeps. */
+export const startOf = (since: string) => Date.parse(`${since}T00:00:00Z`) / 1000 - 3 * 3600 - 1
+
+// a balance older than the operations says nothing: another device may have read them since
+const due = (a: Asked, d: MonoData, now: number) => now - d.to! > FRESH || (a.at > d.to! && d.balance !== a.balance)
+
 /** The next statement request to make, most useful first; null when everything is loaded. */
-export function nextWindow(ids: string[], data: Record<string, MonoData>, now: number): { id: string; window: Window } | null {
-  const window = (from: number, to: number): Window => ({ from, to, end: to })
+export function nextWindow(accounts: Asked[], data: Record<string, MonoData>, now: number, start: number): { id: string; window: Window } | null {
+  const window = (from: number, to: number): Window => ({ from: Math.max(from, start), to, end: to })
+  const ids = accounts.map((a) => a.id)
   const partial = ids.find((id) => data[id]?.partial)
   if (partial) return { id: partial, window: data[partial].partial! }
   const unknown = ids.find((id) => data[id]?.to == null)
   if (unknown) return { id: unknown, window: window(now - WINDOW, now) }
-  const stale = ids.find((id) => now - data[id].to! > FRESH)
+  const stale = accounts.find((a) => due(a, data[a.id], now))?.id
   if (stale) {
     const from = data[stale].to! - OVERLAP
     return { id: stale, window: window(from, Math.min(now, from + WINDOW)) }
   }
   const back = ids
-    .filter((id) => data[id].from! > now - HISTORY && (data[id].empty ?? 0) < EMPTY_LIMIT)
+    .filter((id) => data[id].from! > start && (data[id].empty ?? 0) < EMPTY_LIMIT)
     .sort((a, b) => data[b].from! - data[a].from!)[0]
   return back ? { id: back, window: window(data[back].from! - WINDOW, data[back].from!) } : null
 }
@@ -121,6 +137,10 @@ export function addPage(data: MonoData, w: Window, page: MonoRow[]): MonoData {
   const kept = data.rows.filter((r) => !got.has(r.id) && !(r.hold && r.time > covered && r.time <= w.to))
   const rows = [...kept, ...page].sort((a, b) => b.time - a.time)
   if (more) return { ...data, rows, partial: { ...w, to: oldest } }
+  // days between the window and what is known were never read: only the later side counts as complete
+  if (data.to != null && (w.from > data.to || w.end < data.from!)) {
+    return { ...data, rows, partial: undefined, ...(w.end > data.to ? { from: w.from, to: w.end, empty: 0 } : {}) }
+  }
   const back = data.from != null && w.from < data.from
   const wasEmpty = !rows.some((r) => r.time >= w.from && r.time <= w.end)
   return {
@@ -134,15 +154,21 @@ export function addPage(data: MonoData, w: Window, page: MonoRow[]): MonoData {
 }
 
 /** Statement requests left, about one minute each. */
-export function windowsLeft(ids: string[], data: Record<string, MonoData>, now: number): number {
+export function windowsLeft(accounts: Asked[], data: Record<string, MonoData>, now: number, start: number): number {
   let n = 0
-  for (const id of ids) {
-    const d = data[id]
-    if (d?.to == null) n += 1
-    else if (d.partial || now - d.to > FRESH) n += 1
-    if ((d?.empty ?? 0) < EMPTY_LIMIT) n += Math.max(0, Math.ceil(((d?.from ?? now - WINDOW) - (now - HISTORY)) / WINDOW))
+  for (const a of accounts) {
+    const d = data[a.id]
+    if (d?.to == null || d.partial || due(a, d, now)) n += 1
+    if ((d?.empty ?? 0) < EMPTY_LIMIT) n += Math.max(0, Math.ceil(((d?.from ?? now - WINDOW) - start) / WINDOW))
   }
   return n
+}
+
+/** Without the days before the first kept one. */
+export function dropOld(d: MonoData, since: string): MonoData {
+  const start = startOf(since)
+  if ((d.from == null || d.from >= start) && d.rows.every((r) => rowDate(r) >= since)) return d
+  return { ...d, rows: d.rows.filter((r) => rowDate(r) >= since), ...(d.from == null ? {} : { from: Math.max(d.from, start) }) }
 }
 
 export const CODES: Record<number, string> = { 980: 'UAH', 840: 'USD', 978: 'EUR', 985: 'PLN' }
@@ -230,7 +256,7 @@ export const getMono = () => state
 export const useMono = () => useSyncExternalStore(subscribeMono, () => state)
 
 const nowSec = () => Math.floor(Date.now() / 1000)
-const cardIds = () => (state.saved?.accounts ?? []).map((a) => a.id)
+const accounts = () => (state.saved?.accounts ?? []).map((a) => ({ ...a, at: Math.floor(state.saved!.at / 1000) }))
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const limited = (e: unknown) => e instanceof BankError && e.code === 'MONO_RATE_LIMIT'
 
@@ -260,9 +286,10 @@ let loading = false
 function schedule() {
   if (timer || loading || !started || !state.saved || !getBanks().settings) return
   if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
-  const left = windowsLeft(cardIds(), state.data, nowSec())
+  const start = startOf(historySince())
+  const left = windowsLeft(accounts(), state.data, nowSec(), start)
   if (left !== state.left) setState({ left })
-  if (!nextWindow(cardIds(), state.data, nowSec())) return
+  if (!nextWindow(accounts(), state.data, nowSec(), start)) return
   const wait = Math.max(0, (read<number>(CALL_KEY) ?? 0) + CALL_GAP - Date.now())
   timer = setTimeout(async () => {
     timer = null
@@ -276,16 +303,21 @@ function schedule() {
 }
 
 async function step(): Promise<boolean> {
-  const next = nextWindow(cardIds(), state.data, nowSec())
-  if (!next) return false
+  const next = nextWindow(accounts(), state.data, nowSec(), startOf(historySince()))
+  if (!next) {
+    setState({ left: 0 }) // another device had the rest
+    return false
+  }
   const { id, window: w } = next
   write(CALL_KEY, Date.now())
   try {
     const page = await call<MonoRow[]>(`/mono/statement/${id}/${w.from}/${w.to}`)
-    if (!cardIds().includes(id)) return false // disconnected meanwhile
-    const data = addPage(state.data[id] ?? { id, rows: [] }, w, page)
-    setState({ data: { ...state.data, [id]: data }, error: null })
-    await dbRun('readwrite', (s) => s.put(data)).catch(() => {})
+    const account = accounts().find((a) => a.id === id)
+    if (!account) return false // disconnected meanwhile
+    let data = dropOld(addPage(state.data[id] ?? { id, rows: [] }, w, page), historySince())
+    if (!data.partial && nowSec() - data.to! < SAME_VISIT) data = { ...data, balance: account.balance }
+    setState({ error: null })
+    await keepMono([data])
     return true
   } catch (e) {
     // the token's minute was used elsewhere: the next try comes in a minute
@@ -296,13 +328,19 @@ async function step(): Promise<boolean> {
   }
 }
 
+/** Puts operations in the state and on the device. */
+export async function keepMono(list: MonoData[]) {
+  setState({ data: { ...state.data, ...Object.fromEntries(list.map((d) => [d.id, d])) } })
+  for (const d of list) await dbRun('readwrite', (s) => s.put(d)).catch(() => {})
+}
+
 /* ---------- what the UI calls ---------- */
 
 /** Connects Monobank on this device, with a new token or the one the Worker has; returns what went wrong, or null. */
 export async function connectMono(token?: string): Promise<string | null> {
   if (state.busy) return 'Mono сейчас обновляется: попробуй через минуту'
   if (!(await loadInfo(token))) return state.error
-  schedule()
+  void takeShared().then(schedule)
   return null
 }
 
@@ -322,11 +360,16 @@ export async function disconnectMono() {
 /** the stored operations are read: before that nothing may be written over them */
 let started = false
 let starting = false
+let stored = () => {}
+/** the operations kept on this device are in the state */
+export const monoStored = new Promise<void>((ok) => (stored = ok))
 export async function initMono() {
   if (starting) return
   starting = true
-  const stored = await dbRun<MonoData[]>('readonly', (s) => s.getAll()).catch(() => [])
-  setState({ data: Object.fromEntries(stored.map((d) => [d.id, d])) })
+  const kept = await dbRun<MonoData[]>('readonly', (s) => s.getAll()).catch(() => [])
+  setState({ data: Object.fromEntries(kept.map((d) => [d.id, dropOld(d, historySince())])) })
+  stored()
+  await takeShared()
   started = true
   const wake = async () => {
     if (document.visibilityState !== 'visible' || !state.saved || !getBanks().settings) return
