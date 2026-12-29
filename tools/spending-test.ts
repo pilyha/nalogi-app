@@ -3,6 +3,7 @@
 import { webcrypto } from 'node:crypto'
 import type { AccountData, ErsteAccount, RawTx } from '../src/banks/erste'
 import type { MonoData, MonoRow } from '../src/banks/mono'
+import { privatView, type PrivatRow } from '../src/banks/privat-data'
 import {
   categoryOf, correctCategory, mccCategory, merchantKey, missingAccounts, monthSpending, nameCategory, shiftMonth, spendOps,
 } from '../src/spending'
@@ -75,18 +76,18 @@ const none = { accounts: [] as ErsteAccount[], data: {} as Record<string, Accoun
 const pln: ErsteAccount = { uid: 'u', hash: 'h'.repeat(20), iban: ERSTE_IBAN, currency: 'PLN', product: 'Konto' }
 const signedIn = { accounts: [pln], data: {} as Record<string, AccountData> }
 const mono = { saved, data }
-const ops = spendOps(mono, signedIn, RATES)
+const ops = spendOps(mono, signedIn, [], RATES)
 const december = monthSpending(ops, undefined, RATES, '2026-12')
 const flat = (m: typeof december) => Object.fromEntries([...m.counted, ...m.skipped].map((c) => [c.id, Math.round(c.sum * 100) / 100]))
 same('December by category', flat(december), { people: 780, cafe: 450, shops: 380, taxi: 150, food: 100, fees: 15, own: 1000 + 300 + 4000 + 2000, tax: 690 })
-same('without Erste its account is not known as own', flat(monthSpending(spendOps(mono, none, RATES), undefined, RATES, '2026-12')).own, 5300)
+same('without Erste its account is not known as own', flat(monthSpending(spendOps(mono, none, [], RATES), undefined, RATES, '2026-12')).own, 5300)
 same('the total leaves out own transfers and taxes', december.total, 1875)
 same('incoming money is not shown', ops.some((o) => o.title.includes('Хтось')), false)
 same('a refund keeps the shop\'s name', ops.find((o) => o.note.startsWith('Скасування'))?.title, 'Крамниця 34')
-same('a transfer whose other half is not loaded is a transfer', flat(monthSpending(spendOps({ saved, data: { 'black-0001': data['black-0001'] } }, none, RATES), undefined, RATES, '2026-12')).people, 1780)
+same('a transfer whose other half is not loaded is a transfer', flat(monthSpending(spendOps({ saved, data: { 'black-0001': data['black-0001'] } }, none, [], RATES), undefined, RATES, '2026-12')).people, 1780)
 same('the day is Kyiv\'s', ops.find((o) => o.title === 'Північ')?.date, '2027-01-01')
 same('the same days of the month before', [monthSpending(ops, undefined, RATES, '2026-11', 27).total, monthSpending(ops, undefined, RATES, '2026-11').total], [400, 1300])
-same('no rates yet: foreign money is not counted as zero in silence', monthSpending(spendOps(mono, none, null), undefined, null, '2026-12').unpriced, 3)
+same('no rates yet: foreign money is not counted as zero in silence', monthSpending(spendOps(mono, none, [], null), undefined, null, '2026-12').unpriced, 3)
 same('months', [shiftMonth('2026-01', -1), shiftMonth('2026-12', 1)], ['2025-12', '2027-01'])
 
 /* ---------- corrections ---------- */
@@ -131,14 +132,14 @@ const stored: AccountData = {
   pending: [{ ...raw('2026-12-26', '7.00', { creditor: { name: 'Lidl' } }), raw: { status: 'PDNG', value_date: '2026-12-26', credit_debit_indicator: 'DBIT', transaction_amount: { amount: '7.00', currency: 'PLN' }, creditor: { name: 'Lidl' } } }],
 }
 const erste = { accounts: [pln], data: { [pln.hash]: stored } }
-const polish = spendOps({ saved, data: {} }, erste, RATES)
+const polish = spendOps({ saved, data: {} }, erste, [], RATES)
 same('Erste by category, in hryvnias', flat(monthSpending(polish, undefined, RATES, '2026-12')), { other: 500, health: 300, food: 270, shops: -50, own: 400 })
 same('the shop is found inside the bank\'s text', polish.find((o) => o.auto === 'food' && !o.pending)?.title, 'ŻABKA Z0001 MIASTO')
 same('operations have one id everywhere', new Set([...ops, ...polish].map((o) => o.id)).size, ops.length + polish.length)
 
 /* ---------- what is not loaded ---------- */
 
-const missing = (m: typeof mono, e: typeof erste, month: string) => missingAccounts(m, e, month)
+const missing = (m: typeof mono, e: typeof erste, month: string) => missingAccounts(m, e, [], month)
 same('everything is here', missing(mono, erste, '2026-12'), [])
 same('Mono: still loading back', missing({ saved, data: { ...data, 'white-0002': full('white-0002', [], { from: at('2026-12-05') }) } }, none, '2026-12'), ['Mono Белая ·0002'])
 same('Mono: an account without operations is not waited for', missing({ saved, data: { ...data, 'white-0002': full('white-0002', [], { from: at('2026-12-05'), empty: 3 }) } }, none, '2026-12'), [])
@@ -146,6 +147,33 @@ same('Mono: half of a window', missing({ saved, data: { ...data, 'white-0002': f
 const recent = { accounts: [pln], data: { [pln.hash]: { ...stored, recentOnly: true } } }
 same('Erste: only the recent days', ['2026-12', '2026-09'].map((m) => missing(mono, recent, m).length), [0, 1])
 same('Erste: never read', missing(mono, { accounts: [pln], data: {} }, '2026-12').length, 1)
+
+/* ---------- PrivatBank ---------- */
+
+const line = (at_: string, category: string, text: string, amount: number, balance: number): PrivatRow =>
+  ({ card: '5222*0007', at: at_, category, text, amount, currency: 'UAH', balance, since: '2026-12-01', until: '2026-12-31' })
+const privat = privatView([
+  line('2026-12-02T10:00:00', 'Супермаркети та продукти', 'SHOP 1', -100, 900),
+  line('2026-12-03T10:00:00', 'Таксі', 'Taxi', -50, 850),
+  line('2026-12-04T10:00:00', 'Переказ на свою картку', 'На свою картку *0021', -200, 650),
+  line('2026-12-05T10:00:00', 'Перекази', 'Хтось Інший', -30, 620),
+  line('2026-12-06T10:00:00', 'Перекази', 'На картку', -300, 320),
+  line('2026-12-07T10:00:00', 'Зняття готівки', 'Банкомат 5', -20, 300),
+  line('2026-12-08T10:00:00', 'Зарахування', 'Від когось', 500, 800),
+  line('2026-12-09T10:00:00', 'Супермаркети та продукти', 'Повернення. SHOP 1', 10, 810),
+  line('2026-12-10T10:00:00', 'Щось нове', 'NETFLIX.COM', -7, 803),
+], [], '2026-10-01').cards
+const toMono = { saved, data: { 'white-0002': full('white-0002', [row('2026-12-06', 300, 4829, 'Поповнення', { time: Date.parse('2026-12-06T08:04:00Z') / 1000 })]) } }
+const mixed = spendOps(toMono, none, privat, RATES)
+same('Privat by category; a transfer to the own Mono card is own', flat(monthSpending(mixed, undefined, RATES, '2026-12')), { food: 90, taxi: 50, people: 30, cash: 20, digital: 7, own: 500 })
+const dollars = privatView([
+  { ...line('2026-12-02T10:00:00', 'Кафе, бари, ресторани', 'Kava', -10, 90), card: '4111*0033', currency: 'USD' },
+  { ...line('2026-12-03T10:00:00', 'Обмін валюти', 'Обмін валюти', -20, 70), card: '4111*0033', currency: 'USD' },
+], [], '2026-10-01').cards
+same('a dollar card is counted in hryvnias, an exchange is not spending', flat(monthSpending(spendOps({ saved: null, data: {} }, none, dollars, RATES), undefined, RATES, '2026-12')), { cafe: 10 * RATES.usd.buy, own: 20 * RATES.usd.buy })
+same('without Mono it is a transfer', flat(monthSpending(spendOps({ saved: null, data: {} }, none, privat, RATES), undefined, RATES, '2026-12')).people, 330)
+same('and from Mono to Privat too', spendOps({ saved, data: { 'white-0002': full('white-0002', [row('2026-12-08', -500, 4829, 'На картку', { time: Date.parse('2026-12-08T07:59:00Z') / 1000 })]) } }, none, privat, RATES).find((o) => o.account.startsWith('Mono'))?.auto, 'own')
+same('a month before the file is not complete', [missingAccounts({ saved: null, data: {} }, none, privat, '2026-12'), missingAccounts({ saved: null, data: {} }, none, privat, '2026-11')], [[], ['Приват ·0007']])
 
 console.log(failures ? `${failures} failure(s)` : 'all spending checks passed')
 process.exit(failures ? 1 : 0)

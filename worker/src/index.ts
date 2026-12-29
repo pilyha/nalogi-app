@@ -6,7 +6,8 @@
  * The Worker holds the key, signs each request and passes on only what the app
  * needs to read accounts: no payments, nothing else.  Monobank's personal token
  * is kept here too (src/mono.ts), so no device has to store it.  The bank keys
- * are typed into the app (src/keys.ts) or set as secrets.
+ * are typed into the app (src/keys.ts) or set as secrets.  PrivatBank has no API:
+ * its letters and statement files are kept here (src/privat.ts).
  *
  * The Worker also serves the app itself (../dist): there the user signs in with
  * APP_PASSWORD (src/login.ts) and calls go to /api/...  An app opened elsewhere
@@ -14,8 +15,10 @@
  */
 import { ebFetch, type EbCredentials } from './eb'
 import { ersteKey, keys, monoToken } from './keys'
-import { login, sameText, signedInUntil, type LoginEnv } from './login'
+import { login, signedInUntil, type LoginEnv } from './login'
 import { mono } from './mono'
+import { privat, privatMail } from './privat'
+import { sameText } from './text'
 
 export { KeyStore } from './keys'
 export { LoginLimit } from './login'
@@ -166,13 +169,18 @@ export default {
       // the app served from this address: a cookie, and no other site may call
       if (origin && origin !== url.origin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, {})
       const path = url.pathname.slice('/api'.length)
-      const own = await login(request, path, env)
-      if (own) return own
+      if (path === '/privat/mail' && request.method === 'POST') {
+        const taken = await privatMail(request, env).catch(() => null)
+        return taken ? json(taken.status, taken.body, {}) : json(502, { error: 'WORKER_ERROR' }, {})
+      }
+      const signing = await login(request, path, env)
+      if (signing) return signing
       if (request.method !== 'GET' && origin !== url.origin) return json(403, { error: 'ORIGIN_NOT_ALLOWED' }, {})
       if ((await signedInUntil(request, env)) === null) return json(401, { error: 'SIGNED_OUT' }, {})
       const headers = { 'Cache-Control': 'no-store' }
-      if (path === '/keys' || path.startsWith('/keys/')) {
-        const kept = await keys(request.method, path, request.method === 'POST' ? await readBody(request) : null, env).catch(() => null)
+      const own = path === '/privat' || path.startsWith('/privat/') ? privat : path === '/keys' || path.startsWith('/keys/') ? keys : null
+      if (own) {
+        const kept = await own(request.method, path, request.method === 'POST' ? await readBody(request) : null, env).catch(() => null)
         return kept ? json(kept.status, kept.body, headers) : json(502, { error: 'WORKER_ERROR' }, headers)
       }
       return answer(request, path, env, headers)

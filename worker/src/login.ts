@@ -7,6 +7,7 @@
  * is exact wherever the requests come from.
  */
 import { appSecret, type KeysEnv } from './keys'
+import { sameText } from './text'
 
 const COOKIE = '__Host-nalogi'
 const DAY = 86400
@@ -54,14 +55,6 @@ async function sign(env: LoginEnv, secret: string, expires: number): Promise<str
   const key = await crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
   const mac = await crypto.subtle.sign('HMAC', key, text.encode(`session ${expires} ${env.APP_PASSWORD}`))
   return [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
-
-export function sameText(given: string, expected: string): boolean {
-  const a = new TextEncoder().encode(given)
-  const b = new TextEncoder().encode(expected)
-  let diff = a.length ^ b.length
-  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0)
-  return diff === 0
 }
 
 const passwordSet = (env: LoginEnv) => (env.APP_PASSWORD ?? '').length >= MIN_PASSWORD

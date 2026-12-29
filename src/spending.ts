@@ -1,5 +1,6 @@
 import { accountNumberKey, accountTxs, type AccountData, type BankTx, type ErsteAccount } from './banks/erste'
 import { CODES, EMPTY_LIMIT, monoItems, rowDate, type MonoAccount, type MonoData, type MonoJar, type MonoRow } from './banks/mono'
+import { incomplete, kyivToday, kyivUnix, type PrivatCard } from './banks/privat-data'
 import { rateToUAH } from './calc'
 import type { Currency, Rates, SpendingRules } from './types'
 
@@ -259,10 +260,84 @@ function ersteOps(erste: ErsteSource, own: Set<string>): SpendOp[] {
     }))
 }
 
+/** PrivatBank names the category itself; the start of a word decides, the first match wins. */
+const PRIVAT: [CategoryId, RegExp][] = [
+  ['own', /на свою картк|зі своєї картк|між своїми|свій рахунок|свого рахунк|(обмін|купівл|продаж)\S* валют|конвертац/],
+  ['tax', /подат|до бюджету/],
+  ['cash', /готівк/],
+  ['taxi', /таксі/],
+  ['shops', /магазин|маркетплейс|покупк|пошт|доставк/],
+  ['food', /супермаркет|продукт/],
+  ['cafe', /кафе|ресторан|фаст ?фуд|бари/],
+  ['car', /авто|азс|пальн|заправ|паркув/],
+  ['transport', /транспорт|проїзд|метро|залізни/],
+  ['beauty', /крас|космет/],
+  ['health', /здоров|аптек|медиц|лікар/],
+  ['clothes', /одяг|взутт/],
+  ['tech', /технік|електрон/],
+  ['bills', /комунал|мобільн|інтернет|зв.?яз|телефон|житло/],
+  ['fun', /розваг|спорт|кіно|театр|ігри/],
+  ['travel', /подорож|готел|авіа|туриз|квитк/],
+  ['home', /дім|дому|ремонт|будів|мебл/],
+  ['kids', /діт|дитяч/],
+  ['pets', /тварин/],
+  ['edu', /книг|освіт|навчан/],
+  ['charity', /благод|донат/],
+  ['state', /страх|держав|штраф/],
+  ['fees', /коміс|відсотк|обслуговув/],
+  ['digital', /цифров|підписк|сервіс/],
+  ['people', /переказ/],
+]
+export const privatCategory = (category: string): CategoryId | null => {
+  const s = category.toLowerCase()
+  return PRIVAT.find(([, words]) => words.test(s))?.[0] ?? null
+}
+const REFUND_PRIVAT = /скасування|повернення/i
+
+function privatOps(cards: PrivatCard[]): SpendOp[] {
+  return cards.flatMap((card) => card.ops.flatMap((o): SpendOp[] => {
+    const title = o.text || o.category || '—'
+    const named = privatCategory(o.category)
+    const auto = named ?? nameCategory(title) ?? 'other'
+    if (o.amount > 0 && (isSkipped(auto) || !(REFUND_PRIVAT.test(`${o.category} ${o.text}`) || isPurchase(named)))) return []
+    return [{
+      id: o.id, account: `Приват ${o.card}`, date: o.at.slice(0, 10), time: kyivUnix(o.at), title, note: o.text ? o.category : '',
+      amount: o.amount, currency: o.currency, pending: false, merchant: merchantKey(title), auto,
+    }]
+  }))
+}
+
+/** A transfer between banks may take this long. */
+const BETWEEN_BANKS = 15 * 60
+
+/** Transfers between the user's own cards in Mono and PrivatBank: the same money leaves one and comes to the other. */
+function betweenBanks(mono: MonoSource, cards: PrivatCard[]): Set<string> {
+  const own = new Set<string>()
+  const used = new Set<MonoRow>()
+  const rows = monoItems(mono.saved).flatMap((a) => (mono.data[a.id]?.rows ?? []).map((row) => ({ row, currency: a.currency })))
+    .filter(({ row }) => !isPurchase(mccCategory(row.mcc)))
+  for (const card of cards) {
+    for (const o of card.ops) {
+      if (isPurchase(privatCategory(o.category))) continue
+      const at = kyivUnix(o.at)
+      const other = rows.find(({ row, currency }) =>
+        !used.has(row) && currency === o.currency && row.amount === -Math.round(o.amount * 100) && Math.abs(row.time - at) <= BETWEEN_BANKS)
+      if (!other) continue
+      used.add(other.row)
+      own.add(o.id)
+      own.add(`mono:${other.row.id}`)
+    }
+  }
+  return own
+}
+
 /** Everything that left the accounts and what came back from shops, newest first. */
-export function spendOps(mono: MonoSource, erste: ErsteSource, rates: Rates | null): SpendOp[] {
+export function spendOps(mono: MonoSource, erste: ErsteSource, privat: PrivatCard[], rates: Rates | null): SpendOp[] {
   const own = new Set([...(mono.saved?.accounts ?? []), ...erste.accounts].map((a) => accountNumberKey(a.iban)).filter((x): x is string => !!x))
-  return [...monoOps(mono, own, rates), ...ersteOps(erste, own)].sort((a, b) => b.date.localeCompare(a.date) || b.time - a.time)
+  const moved = betweenBanks(mono, privat)
+  return [...monoOps(mono, own, rates), ...ersteOps(erste, own), ...privatOps(privat)]
+    .map((op) => (moved.has(op.id) ? { ...op, auto: 'own' as const } : op))
+    .sort((a, b) => b.date.localeCompare(a.date) || b.time - a.time)
 }
 
 /* ---------- a month ---------- */
@@ -336,7 +411,7 @@ export function shiftMonth(month: string, by: number): string {
 const RECENT_MS = 89 * 86400_000
 
 /** Accounts whose operations for this month are not all on this device. */
-export function missingAccounts(mono: MonoSource, erste: ErsteSource, month: string): string[] {
+export function missingAccounts(mono: MonoSource, erste: ErsteSource, privat: PrivatCard[], month: string, today = kyivToday()): string[] {
   const first = `${month}-01`
   const day = (seconds: number) => rowDate({ id: '', amount: 0, time: seconds })
   const next = `${shiftMonth(month, 1)}-01`
@@ -354,5 +429,5 @@ export function missingAccounts(mono: MonoSource, erste: ErsteSource, month: str
     const since = [new Date(d.fetchedAt - RECENT_MS).toISOString().slice(0, 10), ...dates].sort()[0]
     return since > first
   }).map(ersteName)
-  return [...fromMono, ...fromErste]
+  return [...fromMono, ...fromErste, ...privat.filter((c) => incomplete(c, month, today)).map((c) => c.label)]
 }

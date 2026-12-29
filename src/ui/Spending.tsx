@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { useBanks } from '../banks/erste'
 import { bankAccounts } from '../banks/links'
 import { rowDate, useMono } from '../banks/mono'
+import { usePrivat } from '../banks/privat'
+import type { PrivatCard } from '../banks/privat-data'
 import { MONTHS, MONTHS_GEN } from '../calc'
 import { signed, whole } from '../format'
 import {
@@ -14,6 +16,7 @@ import { Card, Check, ConfirmButton, Icons, Page, Sheet, toast } from './common'
 
 const NO_ERSTE = { accounts: [], data: {} }
 const NO_MONO = { saved: null, data: {} }
+const NO_PRIVAT: PrivatCard[] = []
 
 /** The banks this device is signed in to, as the spending view needs them. */
 function useSources() {
@@ -21,7 +24,8 @@ function useSources() {
   const m = useMono()
   const mono = useMemo(() => (b.settings ? { saved: m.saved, data: m.data } : NO_MONO), [b.settings, m.saved, m.data])
   const erste = useMemo(() => (b.settings && b.session ? { accounts: bankAccounts(b), data: b.data } : NO_ERSTE), [b.settings, b.session, b.data])
-  return { mono, erste, monoLeft: b.settings && m.saved ? m.left : 0 }
+  const cards = usePrivat().view.cards
+  return { mono, erste, privat: b.settings ? cards : NO_PRIVAT, monoLeft: b.settings && m.saved ? m.left : 0 }
 }
 
 function CategoryChips({ value, skipped, onPick }: { value: CategoryId; skipped: boolean; onPick: (id: CategoryId) => void }) {
@@ -125,15 +129,15 @@ function Comparison({ total, before, label }: { total: number; before: number; l
 export function Spending({ openSettings }: { openSettings: () => void }) {
   const { rates, spending: rules } = useData()
   const { hosted, moved } = useBanks()
-  const { mono, erste, monoLeft } = useSources()
-  const ops = useMemo(() => spendOps(mono, erste, rates), [mono, erste, rates])
+  const { mono, erste, privat, monoLeft } = useSources()
+  const ops = useMemo(() => spendOps(mono, erste, privat, rates), [mono, erste, privat, rates])
   const today = rowDate({ id: '', amount: 0, time: Date.now() / 1000 })
   const thisMonth = today.slice(0, 7)
   const [month, setMonth] = useState(thisMonth)
   const [category, setCategory] = useState<CategoryId | null>(null)
   const [opened, setOpened] = useState<SpendOp | null>(null)
 
-  const connected = !!mono.saved || erste.accounts.length > 0
+  const connected = !!mono.saved || erste.accounts.length > 0 || privat.length > 0
   if (!connected) {
     return (
       <Page title="Траты">
@@ -152,8 +156,8 @@ export function Spending({ openSettings }: { openSettings: () => void }) {
   const prev = shiftMonth(month, -1)
   const lastDay = month === thisMonth ? Number(today.slice(8)) : 31
   const before = monthSpending(ops, rules, rates, prev, lastDay)
-  const missing = missingAccounts(mono, erste, month)
-  const comparable = before.total > 0 && missingAccounts(mono, erste, prev).every((name) => missing.includes(name))
+  const missing = missingAccounts(mono, erste, privat, month)
+  const comparable = before.total > 0 && missingAccounts(mono, erste, privat, prev).every((name) => missing.includes(name))
   const prevIndex = Number(prev.slice(5)) - 1
   const max = Math.max(1, ...m.counted.map((c) => c.sum))
   const group = [...m.counted, ...m.skipped].find((c) => c.id === category)

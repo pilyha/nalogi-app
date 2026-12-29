@@ -27,18 +27,35 @@ export interface KeysEnv {
   EB_PRIVATE_KEY?: string
 }
 
-/** Keeps texts by name; `/seed` is a random text made on first use. */
+interface Storage {
+  get<T>(key: string): Promise<T | undefined>
+  put(key: string, value: unknown): Promise<void>
+  delete(key: string): Promise<unknown>
+  list<T>(options: { prefix: string }): Promise<Map<string, T>>
+}
+
+/** what a text must begin with to be replaced: every encrypted one begins with its own random part */
+const WAS = 'X-Was'
+const mark = (text: string | null | undefined) => (text ?? '').slice(0, 16)
+
+/** Keeps texts by name; `/seed` is a random text made on first use, `/some-*` means every name that begins so. */
 export class KeyStore {
-  constructor(
-    private readonly state: { storage: { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>; delete(key: string): Promise<unknown> } },
-  ) {}
+  constructor(private readonly state: { storage: Storage }) {}
 
   async fetch(input: Request | string, init?: RequestInit): Promise<Response> {
     const request = new Request(input, init)
     const name = new URL(request.url).pathname.slice(1)
     const { storage } = this.state
-    if (request.method === 'PUT') await storage.put(name, await request.text())
-    else if (request.method === 'DELETE') await storage.delete(name)
+    if (name.endsWith('*')) {
+      const all = await storage.list<string>({ prefix: name.slice(0, -1) })
+      if (request.method !== 'DELETE') return new Response(JSON.stringify(Object.fromEntries(all)))
+      for (const one of all.keys()) await storage.delete(one)
+    } else if (request.method === 'PUT') {
+      const text = await request.text()
+      const was = request.headers.get(WAS)
+      if (was !== null && was !== mark(await storage.get<string>(name))) return new Response('changed', { status: 409 })
+      await storage.put(name, text)
+    } else if (request.method === 'DELETE') await storage.delete(name)
     else {
       let value = await storage.get<string>(name)
       if (!value && name === 'seed') await storage.put(name, (value = base64(crypto.getRandomValues(new Uint8Array(32)))))
@@ -48,7 +65,12 @@ export class KeyStore {
   }
 }
 
-const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
+// in pieces: a month of operations is too long for one call
+const base64 = (bytes: Uint8Array) => {
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192))
+  return btoa(s)
+}
 const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
 const ownSecret = (env: KeysEnv) => ((env.APP_SECRET ?? '').length >= 16 ? env.APP_SECRET! : null)
@@ -78,23 +100,57 @@ async function cipherKey(env: KeysEnv): Promise<CryptoKey> {
   )
 }
 
-async function save(env: KeysEnv, name: BankKey, value: unknown): Promise<void> {
+async function encrypt(key: CryptoKey, name: string, value: unknown): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const additionalData = new TextEncoder().encode(name)
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, await cipherKey(env), new TextEncoder().encode(JSON.stringify(value)))
-  await store(env, name, { method: 'PUT', body: `${base64(iv)}.${base64(new Uint8Array(data))}` })
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key, new TextEncoder().encode(JSON.stringify(value)))
+  return `${base64(iv)}.${base64(new Uint8Array(data))}`
 }
 
-async function load<T>(env: KeysEnv, name: BankKey): Promise<T | null> {
-  const kept = await store(env, name)
-  if (!kept) return null
+async function decrypt<T>(key: CryptoKey, name: string, kept: string): Promise<T | null> {
   const [iv, data] = kept.split('.').map(fromBase64)
   try {
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, await cipherKey(env), data)
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(name) }, key, data)
     return JSON.parse(new TextDecoder().decode(plain)) as T
   } catch {
-    return null // the password or APP_SECRET has changed: the key has to be typed again
+    return null // the password or APP_SECRET has changed: it has to be entered again
   }
+}
+
+async function save(env: KeysEnv, name: BankKey, value: unknown): Promise<void> {
+  await store(env, name, { method: 'PUT', body: await encrypt(await cipherKey(env), name, value) })
+}
+
+/** What is kept under the name; null when there is nothing or it can't be read any more. */
+export async function secretOf<T>(env: KeysEnv, name: string): Promise<T | null> {
+  const kept = await store(env, name)
+  return kept ? decrypt<T>(await cipherKey(env), name, kept) : null
+}
+const load = <T>(env: KeysEnv, name: BankKey) => secretOf<T>(env, name)
+
+/** Everything kept under names that begin so. */
+export async function readAll<T>(env: KeysEnv, prefix: string): Promise<T[]> {
+  const kept = JSON.parse((await store(env, `${prefix}*`)) ?? '{}') as Record<string, string>
+  if (!Object.keys(kept).length) return []
+  const key = await cipherKey(env)
+  const all = await Promise.all(Object.entries(kept).map(([name, text]) => decrypt<T>(key, name, text)))
+  return all.filter((x): x is Awaited<T> & T => x !== null)
+}
+
+/** Replaces what is kept under the name.  Two requests at once don't lose each other's change. */
+export async function change<T>(env: KeysEnv, name: string, edit: (old: T | null) => T): Promise<void> {
+  const key = await cipherKey(env)
+  for (let tries = 5; tries > 0; tries--) {
+    const kept = await store(env, name)
+    const body = await encrypt(key, name, edit(kept ? await decrypt<T>(key, name, kept) : null))
+    if ((await store(env, name, { method: 'PUT', body, headers: { [WAS]: mark(kept) } })) !== null) return
+  }
+  throw new Error('the store is busy')
+}
+
+/** Removes a record, or with `*` at the end every one that begins so. */
+export async function remove(env: KeysEnv, name: string): Promise<void> {
+  await store(env, name, { method: 'DELETE' })
 }
 
 export async function monoToken(env: KeysEnv): Promise<string | undefined> {

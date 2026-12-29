@@ -9,8 +9,10 @@ import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
 import { disconnectMono, useMono } from '../banks/mono'
+import { forgetPrivat, usePrivat } from '../banks/privat'
 import { ErsteKeyForm, ErsteKeySteps, KeyChange, MonoTokenSteps, useBankKeys } from './BankKeys'
 import { MonoConnect } from './MonoPanel'
+import { PrivatConnect } from './PrivatPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
 const CURRENCY_SIGN: Record<string, string> = { PLN: 'zł', EUR: '€', USD: '$', UAH: '₴' }
@@ -40,7 +42,7 @@ export function SignInForm() {
   }
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit() }}>
-      <p className="small">Введи пароль приложения, чтобы подключить Erste и Mono. На этом устройстве он нужен один раз.</p>
+      <p className="small">Введи пароль приложения, чтобы подключить банки. На этом устройстве он нужен один раз.</p>
       {/* lets the phone and the browser save the password */}
       <input type="text" name="username" autoComplete="username" value="nalogi" readOnly hidden />
       <label className="field">
@@ -126,7 +128,7 @@ function OwnCopy() {
     <section className="group">
       <h4>Банки</h4>
       <p className="small">
-        Erste и Mono подключаются только в своей копии приложения. Токен Mono и ключ Erste хранятся в твоём Cloudflare, и доступа
+        Erste, Mono и Приват подключаются только в своей копии приложения. Токен Mono и ключ Erste хранятся в твоём Cloudflare, и доступа
         к ним нет ни у кого другого. Это бесплатно. Удобнее делать с компьютера, по порядку.
       </p>
       <details className="howto">
@@ -197,11 +199,12 @@ export function BankSettings() {
         </KeyChange>
       )}
       {s.settings && <MonoConnect keys={keys} reload={reload} />}
+      {s.settings && <PrivatConnect />}
       {s.settings && (
         <ConfirmButton
           label="Выйти на этом устройстве"
-          confirmLabel="Операции Mono удалятся с устройства. Нажми ещё раз"
-          onConfirm={() => { void signOut(); disconnectMono() }}
+          confirmLabel="Операции Mono и Привата удалятся с устройства. Нажми ещё раз"
+          onConfirm={() => { void signOut(); disconnectMono(); void forgetPrivat() }}
         />
       )}
     </section>
@@ -214,8 +217,9 @@ export function BankSettings() {
 export function SignedOutCard() {
   const s = useBanks()
   const mono = useMono()
+  const privat = usePrivat()
   if (!s.hosted && s.moved) return <Card title="Банки"><Moved to={s.moved} /></Card>
-  if (!s.hosted || s.settings || !(s.session || mono.saved)) return null
+  if (!s.hosted || s.settings || !(s.session || mono.saved || privat.view.cards.length)) return null
   return <Card title="Банки"><SignInForm /></Card>
 }
 

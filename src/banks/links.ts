@@ -3,6 +3,7 @@ import { getData, subscribe as subscribeData, update } from '../store'
 import type { Account } from '../types'
 import { getBanks, subscribeBanks, useBanks, type BanksState, type ErsteAccount } from './erste'
 import { getMono, monoItems, subscribeMono, useMono, type MonoState } from './mono'
+import { getPrivat, subscribePrivat, usePrivat, type PrivatState } from './privat'
 
 /*
  * Which bank account stands behind which account of the app.
@@ -100,23 +101,26 @@ export const bankAccounts = (b: BanksState): ErsteAccount[] => (b.settings && b.
 
 const monoAccounts = (b: BanksState, m: MonoState) => (b.settings ? monoItems(m.saved) : [])
 
-const bankSides = (b: BanksState, m: MonoState): BankSide[] => [
+const privatCards = (b: BanksState, p: PrivatState) => (b.settings ? p.view.cards : [])
+
+const bankSides = (b: BanksState, m: MonoState, p: PrivatState): BankSide[] => [
   ...bankAccounts(b).map((a) => {
     const balance = b.data[a.hash]?.balance
     return { hash: a.hash, currency: balance?.currency || a.currency, balance: balance ? balance.amount : null }
   }),
   ...monoAccounts(b, m),
+  ...privatCards(b, p),
 ]
 
 /** Ids of the app's accounts that a bank card on the Accounts tab already lists. */
 export function useLinkedIds(): Set<string> {
-  const [b, m, list] = [useBanks(), useMono(), useLinks()]
-  const shown = new Set([...bankAccounts(b), ...monoAccounts(b, m)].map((a) => a.hash))
+  const [b, m, p, list] = [useBanks(), useMono(), usePrivat(), useLinks()]
+  const shown = new Set([...bankAccounts(b), ...monoAccounts(b, m), ...privatCards(b, p)].map((a) => a.hash))
   return new Set(list.filter((l) => shown.has(l.hash)).map((l) => l.accountId))
 }
 
 function apply() {
-  const result = reconcile(links, getData().accounts, bankSides(getBanks(), getMono()))
+  const result = reconcile(links, getData().accounts, bankSides(getBanks(), getMono(), getPrivat()))
   setLinks(result.links)
   if (!result.changes.length) return
   update(
@@ -153,6 +157,7 @@ export const unlink = (hash: string) => setLinks(links.filter((l) => l.hash !== 
 export function startLinks() {
   subscribeBanks(apply)
   subscribeMono(apply)
+  subscribePrivat(apply)
   subscribeData(apply)
   apply()
 }

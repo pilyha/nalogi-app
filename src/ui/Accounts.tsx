@@ -6,6 +6,7 @@ import { update, useData } from '../store'
 import type { Account, AccountKind, Currency } from '../types'
 import { BankCard, SignedOutCard } from './BankPanel'
 import { MonoCard } from './MonoPanel'
+import { PrivatCard } from './PrivatPanel'
 import { AmountField, Card, ConfirmButton, IconButton, Icons, Page, Segmented, Sheet } from './common'
 import { useRates } from './useRates'
 
@@ -90,6 +91,7 @@ export function Accounts({ head }: { head: ReactNode }) {
       </Card>
       <BankCard />
       <MonoCard />
+      <PrivatCard />
       <SignedOutCard />
       {(data.accounts.length === 0 || plain.length > 0) && (
         <Card title={plain.length < data.accounts.length ? 'Остальные счета' : undefined}>

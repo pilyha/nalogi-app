@@ -3,6 +3,7 @@ import { startArchive } from './banks/archive'
 import { initBanks } from './banks/erste'
 import { startLinks } from './banks/links'
 import { initMono } from './banks/mono'
+import { initPrivat } from './banks/privat'
 import { ensureYear, sortedYears } from './calc'
 import { getData, requestPersistence, update, useData } from './store'
 import { Accounts } from './ui/Accounts'
@@ -51,6 +52,7 @@ export function App() {
     startLinks()
     initBanks()
     initMono()
+    initPrivat()
     const onVisible = () => document.visibilityState === 'visible' && refreshIfStale()
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)

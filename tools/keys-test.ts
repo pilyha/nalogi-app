@@ -14,7 +14,7 @@ const same = (label: string, got: unknown, want: unknown) => {
 const HOME = 'https://app.example'
 const storage = () => {
   const kept = new Map<string, unknown>()
-  return { kept, get: async (k: string) => kept.get(k) as any, put: async (k: string, v: unknown) => void kept.set(k, v), delete: async (k: string) => kept.delete(k) }
+  return { kept, get: async (k: string) => kept.get(k) as any, put: async (k: string, v: unknown) => void kept.set(k, v), delete: async (k: string) => kept.delete(k), list: async () => new Map<string, any>() }
 }
 const binding = (one: { fetch(url: string, init?: RequestInit): Promise<Response> }) => ({ idFromName: () => '', get: () => one })
 const copy = (more: Record<string, string> = {}) => {
