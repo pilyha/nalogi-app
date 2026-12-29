@@ -124,7 +124,7 @@ function Comparison({ total, before, label }: { total: number; before: number; l
 
 export function Spending({ openSettings }: { openSettings: () => void }) {
   const { rates, spending: rules } = useData()
-  const { hosted } = useBanks()
+  const { hosted, moved } = useBanks()
   const { mono, erste, monoLeft } = useSources()
   const ops = useMemo(() => spendOps(mono, erste, rates), [mono, erste, rates])
   const today = rowDate({ id: '', amount: 0, time: Date.now() / 1000 })
@@ -140,7 +140,7 @@ export function Spending({ openSettings }: { openSettings: () => void }) {
         <SignedOutCard />
         <Card title="Траты по категориям">
           <p className="small">Когда банк подключён, здесь видно, на что ушли деньги за месяц: продукты, кафе, такси и так далее.</p>
-          {!hosted && <p className="muted small">Для этого нужна своя копия приложения: как её создать, написано в настройках.</p>}
+          {!hosted && !moved && <p className="muted small">Для этого нужна своя копия приложения: как её создать, написано в настройках.</p>}
           <button type="button" className="btn primary" onClick={openSettings}>Подключить банк</button>
         </Card>
       </Page>

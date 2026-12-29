@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import {
-  accountLabel, accountMonths, appAddress, cancelLogin, disconnectErste, finishLogin, forgetSettings, monthSummary, refreshNow, signIn, signOut,
+  accountLabel, accountMonths, appAddress, cancelLogin, disconnectErste, finishLogin, monthSummary, refreshNow, signIn, signOut,
   sessionExpired, startLogin, useBanks, type ErsteAccount, type ErsteSession,
 } from '../banks/erste'
 import { link, setHidden, unlink, useLinks } from '../banks/links'
@@ -9,7 +9,7 @@ import { dateTime, money, withCur } from '../format'
 import { update, useData } from '../store'
 import type { Account, Currency } from '../types'
 import { disconnectMono, useMono } from '../banks/mono'
-import { ErsteKeyForm, KeyChange, useBankKeys } from './BankKeys'
+import { ErsteKeyForm, ErsteKeySteps, KeyChange, MonoTokenSteps, useBankKeys } from './BankKeys'
 import { MonoConnect } from './MonoPanel'
 import { Card, ConfirmButton, IconButton, Icons, Sheet } from './common'
 
@@ -24,6 +24,9 @@ const fullDate = (iso: string) => (iso ? new Date(iso).toLocaleDateString('ru-RU
 export const monthTitle = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
 
 /* ---------- settings sheet ---------- */
+
+/** The app for everyone, without banks. */
+const PUBLIC = 'https://pilyha.github.io/nalogi-app/'
 
 /** The app's password, asked once per device. */
 export function SignInForm() {
@@ -46,6 +49,10 @@ export function SignInForm() {
       </label>
       <button type="submit" className="btn primary" disabled={busy || !password}>{busy ? 'Вхожу…' : 'Войти'}</button>
       {problem && <p className="bad small">{problem}</p>}
+      <p className="muted small">
+        Это личная копия, её пароль знает только владелец. Если она не твоя, открой <a href={PUBLIC}>общее приложение</a>:
+        налоги, доходы и счета работают там без пароля, и там же написано, как подключить свои банки.
+      </p>
     </form>
   )
 }
@@ -119,39 +126,66 @@ function OwnCopy() {
     <section className="group">
       <h4>Банки</h4>
       <p className="small">
-        Erste и Mono подключаются только в своей копии приложения: ключи банков хранятся в твоём Cloudflare, и доступа к ним нет
-        ни у кого другого. Это бесплатно.
+        Erste и Mono подключаются только в своей копии приложения. Токен Mono и ключ Erste хранятся в твоём Cloudflare, и доступа
+        к ним нет ни у кого другого. Это бесплатно. Удобнее делать с компьютера, по порядку.
       </p>
       <details className="howto">
-        <summary>Как создать свою копию</summary>
+        <summary>Шаг 1. Создать свою копию</summary>
         <ol className="small">
           <li>Заведи аккаунты на <a href="https://github.com/signup" target="_blank" rel="noreferrer">GitHub</a> и <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Cloudflare</a>.</li>
           <li>Нажми кнопку ниже, войди в Cloudflare и разреши ему доступ к GitHub. Если GitHub спросит куда, выбери свой личный аккаунт, а не организацию, и <b>Only select repositories</b>.</li>
           <li>Если после этого открылся список репозиториев, а не форма, вернись сюда и нажми кнопку ещё раз. В поле <b>Git account</b> выбери тот же аккаунт.</li>
           <li>В поле <b>APP_PASSWORD</b> придумай пароль приложения: не короче 12 символов. Остальное не меняй и запусти создание.</li>
           <li>Когда всё закончится, открой адрес вида <b>nalogi-banks.имя.workers.dev</b> и поставь его на экран «Домой».</li>
-          <li>Там введи пароль в «Настройки → Банки» и добавь ключи банков. Данные отсюда перенеси через «Резервная копия (JSON)» и импорт.</li>
+          <li>Там открой «Настройки → Банки» и введи этот пароль. Данные отсюда перенеси через «Резервная копия (JSON)» и импорт.</li>
+        </ol>
+        <a className="btn primary" href={DEPLOY} target="_blank" rel="noreferrer">Создать свою копию</a>
+      </details>
+      <details className="howto">
+        <summary>Шаг 2. Подключить Mono</summary>
+        <ol className="small">
+          <MonoTokenSteps />
+          <li>В своей копии открой «Настройки → Банки → Mono», вставь токен и нажми «Сохранить и подключить».</li>
         </ol>
       </details>
-      <a className="btn primary" href={DEPLOY} target="_blank" rel="noreferrer">Создать свою копию</a>
+      <details className="howto">
+        <summary>Шаг 3. Подключить Erste</summary>
+        <ol className="small">
+          <ErsteKeySteps address="https://nalogi-banks.имя.workers.dev/ (адрес своей копии)" />
+          <li>В своей копии открой «Настройки → Банки → Erste», выбери файл .pem и нажми «Сохранить ключ».</li>
+          <li>Нажми «Подключить Erste» и войди в банк ещё раз. Доступ действует до 180 дней, потом вход нужно повторить.</li>
+        </ol>
+      </details>
+      <p className="muted small">
+        На втором устройстве открой ту же копию и введи пароль. Токен и ключ там уже не нужны: нажми «Подключить Mono», а в Erste
+        войди ещё раз.
+      </p>
     </section>
+  )
+}
+
+/** On the public page, for a device that reached the banks from it before. */
+function Moved({ to }: { to: string }) {
+  return (
+    <>
+      <p className="small">Банки теперь работают только в твоей копии приложения, это другой адрес. Здесь они больше не обновляются.</p>
+      <a className="btn primary" href={to}>Открыть свою копию</a>
+      <p className="muted small">
+        Чтобы данные были и там, включи в ней синхронизацию с тем же паролем шифрования или перенеси «Резервная копия (JSON)».
+        Потом поставь новый адрес на экран «Домой», а эту иконку удали.
+      </p>
+    </>
   )
 }
 
 export function BankSettings() {
   const s = useBanks()
   const [keys, reload] = useBankKeys(s.hosted && !!s.settings)
-  // the public page has no banks; a device connected there before keeps them until it moves
+  if (!s.hosted && s.moved) return <section className="group"><h4>Банки</h4><Moved to={s.moved} /></section>
   if (!s.hosted && !s.settings) return <OwnCopy />
   return (
     <section className="group">
       <h4>Банки</h4>
-      {!!s.settings?.workerUrl && (
-        <p className="small">
-          Приложение переехало на <a href={s.settings.workerUrl}>новый адрес</a>, там банкам нужен только пароль. Данные сами
-          не перейдут: сначала сохрани здесь «Резервная копия (JSON)» ниже, потом импортируй её там.
-        </p>
-      )}
       {!s.settings && <SignInForm />}
       {s.settings && <p className="label">Erste</p>}
       {s.settings && (keys && !keys.erste ? <ErsteKeyForm onDone={reload} /> : <ErsteConnect />)}
@@ -165,9 +199,9 @@ export function BankSettings() {
       {s.settings && <MonoConnect keys={keys} reload={reload} />}
       {s.settings && (
         <ConfirmButton
-          label={s.hosted ? 'Выйти на этом устройстве' : 'Забыть адрес и секрет Worker'}
+          label="Выйти на этом устройстве"
           confirmLabel="Операции Mono удалятся с устройства. Нажми ещё раз"
-          onConfirm={() => { if (s.hosted) void signOut(); else forgetSettings(); disconnectMono() }}
+          onConfirm={() => { void signOut(); disconnectMono() }}
         />
       )}
     </section>
@@ -176,10 +210,11 @@ export function BankSettings() {
 
 /* ---------- accounts tab ---------- */
 
-/** Asks for the password where bank accounts were shown before the sign-in ran out. */
+/** Where bank accounts were shown before: asks for the password when the sign-in ran out, or tells where they are now. */
 export function SignedOutCard() {
   const s = useBanks()
   const mono = useMono()
+  if (!s.hosted && s.moved) return <Card title="Банки"><Moved to={s.moved} /></Card>
   if (!s.hosted || s.settings || !(s.session || mono.saved)) return null
   return <Card title="Банки"><SignInForm /></Card>
 }

@@ -50,6 +50,31 @@ function useSave(onDone: () => void) {
   return { busy, problem, saved, save }
 }
 
+/** Getting a Mono token; the last step, where to paste it, is the caller's. */
+export function MonoTokenSteps() {
+  return (
+    <>
+      <li>Открой <a href="https://api.monobank.ua/" target="_blank" rel="noreferrer">api.monobank.ua</a> и войди через приложение Mono.</li>
+      <li>Нажми кнопку создания токена и скопируй его.</li>
+    </>
+  )
+}
+
+/** Getting an Enable Banking key, `address` being where the bank sends the browser back. */
+export function ErsteKeySteps({ address }: { address: string }) {
+  return (
+    <>
+      <li>Войди на <a href="https://enablebanking.com/sign-in/" target="_blank" rel="noreferrer">enablebanking.com</a> по своей почте: пароля нет, придёт письмо со ссылкой. Через этот сервис приложение читает счета Erste.</li>
+      <li>Открой <a href="https://enablebanking.com/cp/applications" target="_blank" rel="noreferrer">Applications</a>, создай новое приложение и выбери среду <b>Production</b>, не Sandbox.</li>
+      <li>Ключ: <b>Generate in the browser</b>.</li>
+      <li>Redirect URL: <b style={{ overflowWrap: 'anywhere' }}>{address}</b>, вместе с «/» в конце.</li>
+      <li>Имя и описание любые, почта своя. В Privacy URL и Terms URL вставь тот же адрес: для своих счетов их не проверяют.</li>
+      <li>Нажми <b>Register</b>. Скачается файл .pem, это и есть ключ: сохрани его и никому не отправляй.</li>
+      <li>Нажми <b>Activate by linking accounts</b>, выбери Польшу и Erste Bank Polska (бывший Santander), войди логином от интернет-банка и подтверди вход в телефоне. Отметь все счета, которые хочешь видеть: остальные приложение не покажет.</li>
+    </>
+  )
+}
+
 export function MonoKeyForm({ onDone }: { onDone: () => void }) {
   const [token, setToken] = useState('')
   const { busy, problem, saved, save } = useSave(onDone)
@@ -61,8 +86,8 @@ export function MonoKeyForm({ onDone }: { onDone: () => void }) {
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit() }}>
       <ol className="small">
-        <li>Открой <a href="https://api.monobank.ua/" target="_blank" rel="noreferrer">api.monobank.ua</a> и войди через приложение Mono.</li>
-        <li>Нажми кнопку создания токена, скопируй его и вставь сюда.</li>
+        <MonoTokenSteps />
+        <li>Вставь токен сюда.</li>
       </ol>
       <label className="field">
         Токен Mono
@@ -90,11 +115,7 @@ export function ErsteKeyForm({ onDone }: { onDone: () => void }) {
       <details className="howto">
         <summary>Как получить ключ (один раз, удобнее с компьютера)</summary>
         <ol className="small">
-          <li>Войди на <a href="https://enablebanking.com/sign-in/" target="_blank" rel="noreferrer">enablebanking.com</a> по своей почте: придёт письмо со ссылкой.</li>
-          <li>Applications → новое приложение, среда <b>Production</b>.</li>
-          <li>Ключ: <b>Generate in the browser</b>. Скачается файл .pem, сохрани его в надёжном месте.</li>
-          <li>Redirect URL: <b style={{ overflowWrap: 'anywhere' }}>{appAddress()}</b></li>
-          <li>Нажми <b>Activate by linking accounts</b>, выбери Erste Bank Polska и войди в банк. Видны будут только счета, которые ты здесь привяжешь.</li>
+          <ErsteKeySteps address={appAddress()} />
         </ol>
       </details>
       <label className="field">

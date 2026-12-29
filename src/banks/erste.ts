@@ -25,8 +25,6 @@ const OVERLAP_DAYS = 10
 const BALANCE_ORDER = ['ITAV', 'CLAV', 'XPCD', 'ITBD', 'CLBD', 'OPAV', 'OPBD']
 
 export interface BankSettings {
-  workerUrl: string
-  secret: string
   /** another bank than Erste Bank Polska, e.g. Enable Banking's sandbox "Mock ASPSP" */
   bank?: { name: string; country: string }
 }
@@ -121,6 +119,8 @@ export interface AccountData {
 export interface BanksState {
   /** the page is served by our Worker: banks need only a sign-in */
   hosted: boolean
+  /** this device once reached the banks from another address; now they answer only at the Worker's own one, this */
+  moved: string | null
   settings: BankSettings | null
   session: ErsteSession | null
   pending: Pending | null
@@ -176,9 +176,11 @@ async function dbRequest<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
 
 /* ---------- state ---------- */
 
+const saved = read<BankSettings & { workerUrl?: string }>(SETTINGS_KEY)
 let state: BanksState = {
   hosted: false,
-  settings: read<BankSettings>(SETTINGS_KEY),
+  moved: saved?.workerUrl || null,
+  settings: saved?.workerUrl ? null : saved,
   session: read<ErsteSession>(SESSION_KEY),
   pending: read<Pending>(PENDING_KEY),
   data: {},
@@ -221,7 +223,6 @@ export class BankError extends Error {
 
 function explain(status: number, code: string | undefined, message: string | undefined): string {
   if (code === 'SIGNED_OUT') return 'Вход закончился: введи пароль в настройках, в разделе «Банки»'
-  if (code === 'BAD_APP_SECRET') return 'Worker не принял секрет этого устройства'
   if (code === 'ORIGIN_NOT_ALLOWED') return 'Worker не пускает этот адрес приложения (ALLOWED_ORIGINS в wrangler.toml)'
   if (code === 'NOT_CONFIGURED') return 'Ключ Erste не задан: добавь его в настройках, в разделе «Банки»'
   if (code === 'MONO_NOT_CONFIGURED') return 'Токен Mono не задан: добавь его в настройках, в разделе «Банки»'
@@ -243,13 +244,12 @@ function explain(status: number, code: string | undefined, message: string | und
 }
 
 export async function call<T>(path: string, body?: unknown): Promise<T> {
-  const settings = state.settings
-  if (!settings) throw new Error('Сначала войди в настройках, в разделе «Банки»')
+  if (!state.settings) throw new Error('Сначала войди в настройках, в разделе «Банки»')
   let res: Response
   try {
-    res = await fetch((settings.workerUrl ? settings.workerUrl.replace(/[/]+$/, '') : './api') + path, {
+    res = await fetch(`./api${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: { ...(settings.secret ? { Authorization: `Bearer ${settings.secret}` } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -280,7 +280,7 @@ async function run(busy: 'login' | 'refresh', task: () => Promise<void>) {
 /* ---------- settings ---------- */
 
 /** Served by our Worker, the app calls it at its own address and the browser sends the sign-in cookie. */
-const HERE: BankSettings = { workerUrl: '', secret: '' }
+const HERE: BankSettings = {}
 
 /** Learns whether the Worker serves this page and whether this device is signed in. */
 async function checkSignIn() {
@@ -323,11 +323,6 @@ export async function signIn(password: string): Promise<string | null> {
 export async function signOut() {
   await fetch('./api/logout', { method: 'POST' }).catch(() => {})
   setSignedIn(false)
-}
-
-export function forgetSettings() {
-  write(SETTINGS_KEY, null)
-  setState({ settings: null })
 }
 
 /* ---------- login ---------- */
